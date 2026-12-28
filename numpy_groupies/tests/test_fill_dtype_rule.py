@@ -43,7 +43,8 @@ INTS8 = INTS.astype(np.int8)
 UINTS8 = INTS.astype(np.uint8)
 UINTS64 = INTS.astype(np.uint64)
 BOOLS = np.array([True, False, True])
-FLOATS = np.array([1.0, 2.0, 3.0])
+# (no whole numbers: the sum of those is exact in every width it is added up in)
+FLOATS = np.array([0.1, 0.2, 0.7])
 FLOATS16 = FLOATS.astype(np.float16)
 FLOATS32 = FLOATS.astype(np.float32)
 COMPLEX = FLOATS.astype(np.complex128)
@@ -888,8 +889,8 @@ _REAL_VALUES_IN_COMPLEX64 = [
     *[_one_group_in_complex64(NOT_IN_FLOAT32.astype(np.int64), func) for func in ("nansum", "cumsum")],
 ]
 
-# float32 values asked for in float16, and float16 values, which numba widens to float32 (it has no
-# float16): computed in float32 and rounded once
+# float32 values asked for in float16, and float16 values, which numba widens (it has no float16): computed in a wider
+# dtype, the sums in float64, and rounded once
 _one_group_in_float16 = partial(_one_group, dtype=np.float16)
 _RESULTS_IN_FLOAT16 = [
     _one_group_in_float16(NOT_IN_FLOAT16, "sum"),

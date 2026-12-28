@@ -105,7 +105,7 @@ def is_planned_parallel(
     """Whether the chunked path is planned with more than one thread, on a
     machine of ``n_threads`` cores and a cache of ``cache_size`` bytes.
 
-    ``state_bytes`` is the bytes the state of the kernel holds per group - a
+    ``state_bytes`` is the bytes of the state a thread writes per group - a
     caller that does not name them is taken for ``state_size`` arrays of
     eight bytes.
     """

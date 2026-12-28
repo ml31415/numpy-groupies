@@ -145,14 +145,8 @@ def test_ddof(impl, rng, func, ddof, dtype, size):
     a = rng.standard_normal(group_idx.size).astype(dtype)
     actual = impl.aggregate(group_idx, a, func, ddof=ddof)
     desired = aggregate_ref(group_idx, a, func=func, ddof=ddof)
-    # the tolerance follows the input precision - a float16 keeps roughly
-    # three decimal digits, and the pure python implementation accumulates its
-    # squares in float16 steps, so the reduced statistic may sit a hundredth
-    # off the exact value; float32 keeps seven
-    # (a variance of twenty float32 values can sit nine units in the last
-    # place off, 1.9e-6 at a value of 1.8)
-    tol = {np.float16: 1e-2, np.float32: 1e-5, np.float64: 1e-10}[dtype]
-    assert abs(float(actual[0]) - float(desired[0])) < tol
+    # (the result of narrower floats is rounded once, pure python's by its caller)
+    np.testing.assert_allclose(np.asarray(actual, dtype=desired.dtype), desired, rtol=1e-10)
 
 
 @pytest.mark.parametrize("func", ["var", "std", "nanvar", "nanstd"])

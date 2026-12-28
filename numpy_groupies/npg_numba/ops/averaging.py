@@ -13,12 +13,14 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_sum_dtype
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import divide
+from numpy_groupies.npg_numba.arithmetic import divide, widen
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, write_sums
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.npg_numba.words import (
@@ -177,11 +179,12 @@ def _write_means_of_tallies(
 
 
 class MeanState(NamedTuple):
-    """``out`` holds the running sums until the finish divides them by ``tallies``;
+    """``sums`` holds the running sums (``kernel.sums``), which the gate divides by ``tallies`` into ``out``;
     ``high`` is empty (no wide sums for inexact input); ``fill`` holds the call's fill.  Its fields are
     those of ``IntegerMeanState``, so the blocks are typed once for both."""
 
     out: npt.NDArray[np.inexact]
+    sums: npt.NDArray[np.inexact]
     tallies: npt.NDArray[np.int64]
     high: npt.NDArray[np.int64]
     fill: npt.NDArray[np.number]
@@ -189,9 +192,10 @@ class MeanState(NamedTuple):
 
 class IntegerMeanState(NamedTuple):
     """The mean of integers and booleans: the answer, the tallies (count and
-    low word), the high words and the fill."""
+    low word), the high words and the fill; ``sums`` is empty (the sum is in the two words)."""
 
     out: npt.NDArray[np.number]
+    sums: npt.NDArray[np.number]
     tallies: npt.NDArray[np.int64]
     high: npt.NDArray[np.int64]
     fill: npt.NDArray[np.number]
@@ -218,6 +222,7 @@ def _mean_state_overload(
             # (the answer is written whole by the gate - no zeros to write first)
             return IntegerMeanState(
                 np.empty(n_groups, out_dtype),
+                np.zeros(0, out_dtype),
                 np.zeros((n_groups, _TALLY_COLUMNS), np.int64),
                 np.zeros(n_groups, np.int64),
                 np.full(1, fill_value, out_dtype),
@@ -228,8 +233,10 @@ def _mean_state_overload(
     def _impl_inexact(
         n_groups: int, out_dtype: np.dtype, in_dtype: np.dtype, fill_value: float
     ) -> MeanState | IntegerMeanState:
+        out, sums = allocate_out_and_sums(n_groups, out_dtype)
         return MeanState(
-            np.zeros(n_groups, out_dtype),
+            out,
+            sums,
             np.zeros(n_groups, np.int64),
             np.zeros(0, np.int64),
             np.full(1, fill_value, out_dtype),
@@ -251,11 +258,11 @@ def _mean_init(
 
 
 def _mean_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: the answer and the count, and the two
-    words of the sum of integers."""
+    """The bytes of state per group: the count and the sum; of integers the
+    answer, the count and the sum in two words."""
     if layout.in_dtype.kind in "iub":
         return layout.out_dtype.itemsize + 3 * _INT64_BYTES
-    return layout.out_dtype.itemsize + _INT64_BYTES
+    return resolve_sum_dtype(layout.out_dtype).itemsize + _INT64_BYTES
 
 
 def _add_to_mean(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
@@ -281,7 +288,7 @@ def _add_to_mean_overload(st: MeanState | IntegerMeanState, ri: int, val: float)
 
     def _impl_inexact(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
         st.tallies[ri] += 1
-        st.out[ri] += val
+        st.sums[ri] += val
 
     return _impl_inexact
 
@@ -292,14 +299,13 @@ def _mean_update(
     _add_to_mean(st, ri, val)
 
 
-def _write_integer_means(st: MeanState | IntegerMeanState) -> None:
-    """Write the answer of every group of integers into ``out``; inexact sums
-    are left to the finish."""
+def _write_means(st: MeanState | IntegerMeanState) -> None:
+    """Write the answer of every group into ``out``."""
     raise NotImplementedError
 
 
-@register_overload(_write_integer_means)
-def _write_integer_means_overload(st: MeanState | IntegerMeanState) -> Callable[..., None]:
+@register_overload(_write_means)
+def _write_means_overload(st: MeanState | IntegerMeanState) -> Callable[..., None]:
     state_type: Any = st
     if state_type.instance_class is IntegerMeanState:
 
@@ -309,51 +315,23 @@ def _write_integer_means_overload(st: MeanState | IntegerMeanState) -> Callable[
         return _impl_integer
 
     def _impl_inexact(st: MeanState | IntegerMeanState) -> None:
-        pass
+        # divided in place: with ``out`` as the target, which may be the same
+        # array, the compiler keeps a branch per group (seven times as long
+        # for a million groups of about one float64 value, measured)
+        sums: np.ndarray = st.sums
+        counts, fill = st.tallies, st.fill[0]
+        for g in range(sums.size):
+            sums[g] = divide(sums[g], counts[g]) if counts[g] > 0 else fill
+        write_sums(st.out, sums)
 
     return _impl_inexact
 
 
 def _mean_gate(st: MeanState | IntegerMeanState, n_values: int) -> None:
-    # answers every group of integers in one loop: a finish call per group
-    # counted the references of the state every time (100,000 small groups
+    # answers every group in one loop: a finish call per group counted the
+    # references of the state every time (100,000 small groups of integers
     # took 2.5x as long, measured)
-    _write_integer_means(st)
-
-
-def _mean_of_group(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
-    """The answer of a group."""
-    raise NotImplementedError
-
-
-@register_overload(_mean_of_group)
-def _mean_of_group_overload(
-    st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot
-) -> Callable[..., _MeanValue]:
-    state_type: Any = st
-    if state_type.instance_class is IntegerMeanState:
-
-        def _impl_integer(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
-            # answered by the gate; one return (two count the references of
-            # the state per group)
-            mean: _MeanValue = st.out[g]
-            return mean
-
-        return _impl_integer
-
-    def _impl_inexact(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
-        # ``extra`` is 0: the mean takes no argument of its own
-        if st.tallies[g] > extra:
-            mean: float = divide(st.out[g], st.tallies[g])
-            return mean
-        return fill_value
-
-    return _impl_inexact
-
-
-def _mean_finish(st: MeanState | IntegerMeanState, g: int, fill_value: float, extra: ExtraSlot) -> _MeanValue:
-    mean: _MeanValue = _mean_of_group(st, g, fill_value, extra)
-    return mean
+    _write_means(st)
 
 
 def _combine_mean_states(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
@@ -374,8 +352,8 @@ def _combine_mean_states_overload(
         return _impl_integer
 
     def _impl_inexact(acc: MeanState | IntegerMeanState, other: MeanState | IntegerMeanState) -> None:
-        out: np.ndarray = acc.out
-        out += other.out
+        sums: np.ndarray = acc.sums
+        sums += other.sums
         tallies: np.ndarray = acc.tallies
         tallies += other.tallies
 
@@ -491,9 +469,8 @@ mean_k = build_kernel(
     init=_mean_init,
     update=_mean_update,
     combine=_mean_combine,
-    # the gate answers the groups of integers, the finish the others
+    # the gate answers every group, the finish hands the answers on
     gate=_mean_gate,
-    finish=_mean_finish,
     forced_fill=0,
     rule=rule_float,
     doc="Arithmetic mean of the values of every group",
@@ -505,11 +482,12 @@ mean_k = build_kernel(
 
 
 class StdState(NamedTuple):
-    """The running sums of var/std: ``out`` the squared deviations (real),
-    ``dev`` the deviations (aux dtype), ``first`` the anchor of the centering,
+    """The running sums of var/std: ``squares`` the squared deviations (real,
+    ``kernel.sums``), ``dev`` the deviations (aux dtype), ``first`` the anchor of the centering,
     ``low``/``high`` the gate extrema."""
 
     out: npt.NDArray[np.floating]
+    squares: npt.NDArray[np.floating]
     counts: npt.NDArray[np.int64]
     dev: npt.NDArray[np.inexact]
     first: npt.NDArray[np.number]
@@ -535,7 +513,7 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
             dev = np.int64(val) - np.int64(st.first[ri])
             st.dev[ri] += dev
             dev_sq = np.float64(dev)
-            st.out[ri] += dev_sq * dev_sq
+            st.squares[ri] += dev_sq * dev_sq
             track_extrema(val, st.low, st.high)
 
         return _impl_integer
@@ -544,10 +522,10 @@ def _accumulate_std_overload(val: float, st: StdState, ri: int) -> Callable[...,
         # centered too: the plain sums cancel (mean^2 - sum^2/n)
         if st.counts[ri] == 1:
             st.first[ri] = val
-        dev = val - st.first[ri]
+        dev = widen(val) - st.first[ri]
         st.dev[ri] += dev
         # the squared magnitude: real for complex input, as np.var
-        st.out[ri] += dev.real * dev.real + dev.imag * dev.imag
+        st.squares[ri] += dev.real * dev.real + dev.imag * dev.imag
 
     return _impl_inexact
 
@@ -561,8 +539,10 @@ def _std_init(
     fill_value: float,
     forced_fill: float,
 ) -> StdState:
+    out, squares = allocate_out_and_sums(n_groups, out_dtype)
     return StdState(
-        np.zeros(n_groups, out_dtype),
+        out,
+        squares,
         np.zeros(n_groups, np.int64),
         np.zeros(n_groups, aux_dtype),
         np.empty(n_groups, in_dtype),
@@ -574,7 +554,8 @@ def _std_init(
 
 def _std_state_bytes(layout: StateLayout) -> int:
     """The bytes of state per group: the squares, the count, the deviations and the anchor."""
-    return layout.out_dtype.itemsize + _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
+    fixed_bytes = _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
+    return resolve_sum_dtype(layout.out_dtype).itemsize + fixed_bytes
 
 
 def seed_extrema(st: "StdState", a: npt.NDArray[np.number]) -> None:
@@ -589,7 +570,7 @@ def _std_update(st: StdState, ri: int, i: int, val: float, fill_value: float, ex
     if isinstance(val, bool):
         st.dev[ri] += val
         # bool has no .real in numba
-        st.out[ri] += val * val
+        st.squares[ri] += val * val
     else:
         _accumulate_std(val, st, ri)
 
@@ -632,7 +613,8 @@ def _anchor_difference_overload(later: float, earlier: float) -> Callable[..., f
         return _impl_integer
 
     def _impl_inexact(later: float, earlier: float) -> float:
-        return later - earlier
+        distance: float = widen(later) - earlier
+        return distance
 
     return _impl_inexact
 
@@ -675,7 +657,7 @@ def _combine_std_states_overload(
         # and squares are corrected for the anchor difference:
         #   sum(v - a) = sum(v - b) + (b - a) * n
         counts: np.ndarray = acc.counts
-        out: np.ndarray = acc.out
+        squares: np.ndarray = acc.squares
         dev: np.ndarray = acc.dev
         for g in range(counts.size):
             n_other = other.counts[g]
@@ -687,9 +669,9 @@ def _combine_std_states_overload(
                 acc.first[g] = other.first[g]
             else:
                 delta = _anchor_difference(other.first[g], acc.first[g])
-                out[g] += _anchor_correction(delta, other.dev[g], n_other)
+                squares[g] += _anchor_correction(delta, other.dev[g], n_other)
                 dev[g] += delta * n_other
-            out[g] += other.out[g]
+            squares[g] += other.squares[g]
             dev[g] += other.dev[g]
             counts[g] += n_other
         _std_combine_extrema(acc, other)
@@ -709,23 +691,23 @@ def _std_combine_extrema(acc: StdState, other: StdState) -> None:
 
 
 @njit_stable
-def _compute_variance(st: StdState, g: int, ddof: int) -> float:
-    """The variance of a group from its sums, clamped at 0 (the one-pass
+def _compute_variance(squares: float, dev: float, count: int, ddof: int) -> float:
+    """The variance of a group from its sums (numbers, not the state: its
+    references would be counted per group), clamped at 0 (the one-pass
     formula cancels); a nan stays a nan.  The squares are summed into the
     real part of a complex dtype asked for."""
-    m = st.dev[g]
-    mean2 = m.real * m.real + m.imag * m.imag
-    variance = float((st.out[g].real - mean2 / st.counts[g]) / (st.counts[g] - ddof))
+    mean2 = dev.real * dev.real + dev.imag * dev.imag
+    variance = float((squares.real - mean2 / count) / (count - ddof))
     if variance < 0:
         return 0.0
     return variance
 
 
 def _std_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
-    if st.counts[g] > ddof:
-        deviation: float = np.sqrt(_compute_variance(st, g, ddof))
-        return deviation
-    return fill_value
+    # one return: two count the references of the state per group
+    count = st.counts[g]
+    deviation: float = np.sqrt(_compute_variance(st.squares[g], st.dev[g], count, ddof)) if count > ddof else fill_value
+    return deviation
 
 
 std_k = build_kernel(
@@ -745,10 +727,10 @@ std_k = build_kernel(
 
 
 def _var_finish(st: StdState, g: int, fill_value: float, ddof: int) -> float:
-    if st.counts[g] > ddof:
-        variance: float = _compute_variance(st, g, ddof)
-        return variance
-    return fill_value
+    # one return: two count the references of the state per group
+    count = st.counts[g]
+    variance: float = _compute_variance(st.squares[g], st.dev[g], count, ddof) if count > ddof else fill_value
+    return variance
 
 
 var_k = build_kernel(

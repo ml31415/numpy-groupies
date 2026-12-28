@@ -129,9 +129,12 @@ def assert_same_result(actual, desired, func, rtol=10**-10, atol=0.0):
 
 
 def assert_matches_the_group_loop(impl, group_idx, a, func, size=None, rtol=10**-10, atol=0.0, **kwargs):
-    """Compare the answer of a backend against the group loop; ``kwargs`` go to both."""
+    """Compare the answer of a backend against the group loop; ``kwargs`` go to both.  The python floats pure python
+    computes in are rounded once into a narrower float dtype of the answer, as its caller does."""
     actual = impl.aggregate(group_idx, a, func=func, size=size, **kwargs)
     desired = aggregate_ref(group_idx, a, func=func, size=size, **kwargs)
+    if is_purepy(impl) and desired.dtype.kind in "fc":
+        actual = np.asarray(actual, dtype=desired.dtype)
     assert_same_result(actual, desired, func, rtol=rtol, atol=atol)
 
 

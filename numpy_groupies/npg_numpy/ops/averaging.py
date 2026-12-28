@@ -6,7 +6,7 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import has_wide_longdouble, is_complex_input
+from numpy_groupies.dtypes import has_wide_longdouble, is_complex_input, resolve_sum_dtype
 from numpy_groupies.exact import exact_integer_group_mean
 from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_complex_groups, sum_real_groups
 from numpy_groupies.typing import AScalar
@@ -54,7 +54,7 @@ def mean_op(
     counts = np.bincount(group_idx, minlength=size)
     sums: npt.NDArray[np.number]
     if is_complex_input(a):
-        sums = sum_complex_groups(group_idx, a, size, dtype)
+        sums = sum_complex_groups(group_idx, a, size, resolve_sum_dtype(np.dtype(dtype)))
     else:
         # (the mean of integers and of flags rounds through float64)
         sums = sum_real_groups(group_idx, a, size, dtype if a.dtype.kind == "f" else None)

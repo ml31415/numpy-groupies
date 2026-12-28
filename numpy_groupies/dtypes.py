@@ -15,6 +15,7 @@ import numpy.typing as npt
 
 from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_result_fill_value, memoize_by_fill, resolve_fill_value
 from numpy_groupies.functions import (
+    ADDING_FUNCTIONS,
     EXTREMES,
     fixed_result_types,
     forced_float_types,
@@ -76,6 +77,13 @@ def has_wide_longdouble(values_dtype: np.dtype | None, dtype: npt.DTypeLike | No
     return (values_dtype is not None and values_dtype.type in _WIDE_LONGDOUBLES) or (
         dtype is not None and np.dtype(dtype).type in _WIDE_LONGDOUBLES
     )
+
+
+def resolve_sum_dtype(dtype: np.dtype) -> np.dtype:
+    """The dtype a sum (``functions.ADDING_FUNCTIONS``) is added up in before it is rounded once into ``dtype``: at
+    least float64 for a float result, at least complex128 for a complex one, any other dtype itself.
+    Example: the float32 result of float32 values adds up in float64."""
+    return np.promote_types(dtype, np.float64) if dtype.kind in "fc" else dtype
 
 
 def is_temporal_input(a: Any) -> bool:
@@ -401,9 +409,10 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
     holds the derived one, and is cast once: it keeps the imaginary part 0 where a complex product turns
     ``0 * nan`` or ``0 * inf`` into a nan there.
     Complex values asked for in a float dtype are refused by the call.
+    A sum is computed in the dtype it is added up in (``resolve_sum_dtype``).
     Example: float64 values in float32 or longdouble values in float64 compute in the dtype of the values,
     int64 values in float32 in float64, float64 values in complex64 in complex128; the product of float64
-    values in complex64 in float64.
+    values in complex64 in float64; the sum of float32 values in float16 in float64.
     """
     if a_dtype.kind not in "biufc":
         return None
@@ -417,7 +426,8 @@ def _resolve_float_narrowing_dtype(func: str, requested: np.dtype, a_dtype: np.d
         or np.can_cast(derived, requested)
     ):
         return None
-    return np.promote_types(derived, requested)
+    holding = np.promote_types(derived, requested)
+    return resolve_sum_dtype(holding) if func in ADDING_FUNCTIONS else holding
 
 
 class Narrowing(NamedTuple):

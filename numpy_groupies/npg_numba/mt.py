@@ -227,10 +227,10 @@ def estimate_thread_ratio(
     """The estimated time of the chunked path with ``threads`` threads, as a
     multiple of the sequential one.  Below 1 the parallel path is faster.
 
-    ``state_bytes`` is the bytes of the state per group, ``cache_size`` the
-    last-level cache and ``cores`` the physical cores.  The sequential path is
-    not charged for its own state, and the estimate steps up where the states
-    stop fitting the cache, as the measurements did.
+    ``state_bytes`` is the bytes of the state a thread writes per group,
+    ``cache_size`` the last-level cache and ``cores`` the physical cores.  The
+    sequential path is not charged for its own state, and the estimate steps
+    up where the states stop fitting the cache, as the measurements did.
     """
     data_bytes = max(n_values * _BYTES_PER_ELEMENT, 1.0)
     cores = max(1, cores)

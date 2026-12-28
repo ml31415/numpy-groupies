@@ -476,14 +476,14 @@ def test_size_too_small_raises():
 
 
 def test_float16_input_is_widened_from_python_and_refused_from_jit():
-    """The python entry widens float16 to float32 and rounds back, as ``aggregate()``; from
-    jitted code numba refuses float16 with a ``NotImplementedError``.
+    """The python entry widens float16 and rounds back once, as ``aggregate()``; from jitted code numba refuses
+    float16 with a ``NotImplementedError``.
     """
-    a = FLOAT_A.astype(np.float16)
-    actual = npg_numba.mean(GROUP_IDX, a)
-    widened = npg_numba.mean(GROUP_IDX, a.astype(np.float32))
+    # (behind the middle of 1 and the next float16 by less than float32 holds: 1.0 where it is rounded twice)
+    actual = npg_numba.sum(np.zeros(3, dtype=int), np.array([1, 2**-11, 2**-24], np.float16))
     assert actual.dtype == np.float16
-    np.testing.assert_array_equal(actual, widened.astype(np.float16))
+    np.testing.assert_array_equal(actual, np.float16([1.001]))
+    a = FLOAT_A.astype(np.float16)
 
     @njit_stable
     def caller(group_idx, a):

@@ -8,8 +8,9 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_sum_dtype
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.arithmetic import multiply
+from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.hints import align_function_and_loops
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import _raise_fault, build_custom_kernel, build_kernel
@@ -28,6 +29,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_sumofsquares,
     rule_widen_int,
 )
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, gate_sums
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ops.argreductions import build_string_scan
 from numpy_groupies.npg_numba.ordering import is_less
@@ -45,6 +47,17 @@ class ReductionState(NamedTuple):
     track: bool
 
 
+class SumState(NamedTuple):
+    """The state of the sums: ``sums`` accumulates (``kernel.sums``), the
+    gate writes it into ``out``; ``untouched`` and ``track`` as in
+    ``ReductionState``."""
+
+    out: npt.NDArray[np.number]
+    sums: npt.NDArray[np.number]
+    untouched: npt.NDArray[np.bool_]
+    track: bool
+
+
 class SelectionState(NamedTuple):
     """The state of min/max: ``out`` holds the running best, ``pending`` the
     groups without a value - the first value wins, a nan poisons."""
@@ -58,6 +71,12 @@ def _reduction_state_bytes(layout: StateLayout) -> int:
     ``untouched`` - counted even where that is off: the byte is of no weight,
     and the safe side is the bigger one."""
     return layout.out_dtype.itemsize + 1
+
+
+def _sum_state_bytes(layout: StateLayout) -> int:
+    """The bytes of state per group of a sum: the sum and the byte for
+    ``untouched``."""
+    return resolve_sum_dtype(layout.out_dtype).itemsize + 1
 
 
 @njit_stable
@@ -109,24 +128,38 @@ def _reduction_init_factory(seed: int, boolean: bool) -> Callable[..., Reduction
     return init
 
 
-# sums and counts start at 0, all at True, any at False
+# counts start at 0, all at True, any at False
 _init_zeros = _reduction_init_factory(0, False)
 _init_false = _reduction_init_factory(0, True)
 _init_true = _reduction_init_factory(1, True)
 
 
-def _untouched(st: ReductionState) -> npt.NDArray[np.bool_]:
+def _untouched(st: ReductionState | SumState) -> npt.NDArray[np.bool_]:
     """The groups without a value, of every reduction that keeps them."""
     return st.untouched
 
 
-def _sum_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _sum_init(
+    n_groups: int,
+    n_input: int,
+    out_dtype: np.dtype,
+    aux_dtype: np.dtype,
+    in_dtype: np.dtype,
+    fill_value: float,
+    forced_fill: float,
+) -> SumState:
+    track = fill_differs(fill_value, forced_fill)
+    out, sums = allocate_out_and_sums(n_groups, out_dtype)
+    return SumState(out, sums, _allocate_untouched(n_groups, track), track)
+
+
+def _sum_update(st: SumState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
-    st.out[ri] += val
+    st.sums[ri] += val
 
 
-def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _sum_update_nan(st: SumState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     # branchless: nans add 0; the guarded form compiles ~3x slower.
     # float32/complex64 are named: numba maps python float/complex to the
     # 64-bit types only.  The 0 is of the type of the value: a literal 0.0
@@ -137,43 +170,44 @@ def _sum_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
     if isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.out[ri] += val if valid else type(val)(0)
+        st.sums[ri] += val if valid else type(val)(0)
     elif isinstance(val, (np.datetime64, np.timedelta64)):
         # temporal: NaT contributes nothing (NaT - NaT is NaT, not zero) -
         # the plain variant adds it, which the addition propagates like numpy
-        st.out[ri] += val if valid else st.out[ri] - st.out[ri]
+        st.sums[ri] += val if valid else st.sums[ri] - st.sums[ri]
     else:
         # integer/bool have no nan - the plain path keeps wide uint64 exact
         # (a literal 0 would unify uint64 with int64 into float64)
-        st.out[ri] += val
+        st.sums[ri] += val
 
 
 @njit_stable
-def _combine_untouched(acc: ReductionState, other: ReductionState) -> None:
+def _combine_untouched(acc: ReductionState | SumState, other: ReductionState | SumState) -> None:
     """The groups that neither chunk touched stay untouched."""
     if acc.track:
         untouched: np.ndarray = acc.untouched
         untouched &= other.untouched
 
 
-def _combine_sums(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
-    """Two chunk states folded into one: the sums (and the counts) add up."""
-    out: np.ndarray = acc.out
-    out += other.out
+def _combine_sums(acc: SumState, other: SumState, fill_value: float, extra: ExtraSlot) -> None:
+    """Two chunk states folded into one: the sums add up."""
+    sums: np.ndarray = acc.sums
+    sums += other.sums
     _combine_untouched(acc, other)
 
 
 sum_k = build_kernel(
     "sum",
-    init=_init_zeros,
+    init=_sum_init,
     update=_sum_update,
     update_nan=_sum_update_nan,
+    gate=gate_sums,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
     rule=rule_widen_int,
     doc="Sum of the values of every group",
-    state_bytes=_reduction_state_bytes,
+    state_bytes=_sum_state_bytes,
 )
 
 
@@ -270,12 +304,19 @@ def _len_update_nan(st: ReductionState, ri: int, i: int, val: float, fill_value:
     st.out[ri] += 1 if valid else 0
 
 
+def _combine_counts(acc: ReductionState, other: ReductionState, fill_value: float, extra: ExtraSlot) -> None:
+    """Two chunk states folded into one: the counts add up."""
+    out: np.ndarray = acc.out
+    out += other.out
+    _combine_untouched(acc, other)
+
+
 len_k = build_kernel(
     "len",
     init=_init_zeros,
     update=_len_update,
     update_nan=_len_update_nan,
-    combine=_combine_sums,
+    combine=_combine_counts,
     untouched=_untouched,
     forced_fill=0,
     rule=rule_int64,
@@ -748,65 +789,55 @@ min_k = build_kernel(
 )
 
 
-def _sumofsquares_update(st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _sumofsquares_update(st: SumState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = False
     # squared magnitude - real for complex like np.var; bool keeps the plain
-    # val * val product (isinstance resolves at compile time per dtype)
-    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
-        # a wider dtype is computed in from the start: the square of a
-        # float32 rounds, overflows or underflows in float32
-        real = np.float64(val.real)
-        imag = np.float64(val.imag)
-        st.out[ri] += real * real + imag * imag
-    elif isinstance(val, bool):
-        st.out[ri] += val * val
-    elif not isinstance(val, (float, complex, np.float32, np.complex64)) and isinstance(
-        st.out[ri], (float, complex, np.float32, np.complex64)
-    ):
+    # val * val product (isinstance resolves at compile time per dtype).  The
+    # square of a float32 rounds, overflows or underflows in float32
+    wide = widen(val)
+    if isinstance(val, bool):
+        st.sums[ri] += val * val
+    elif not isinstance(wide, (float, complex)) and isinstance(st.sums[ri], (float, complex)):
         # integers asked for in a float or complex dtype are squared in it: their square leaves int64
-        part = type(st.out[ri].real)(val)
-        st.out[ri] += part * part
+        part = type(st.sums[ri].real)(val)
+        st.sums[ri] += part * part
     else:
-        st.out[ri] += val.real * val.real + val.imag * val.imag
+        st.sums[ri] += wide.real * wide.real + wide.imag * wide.imag
 
 
-def _sumofsquares_update_nan(
-    st: ReductionState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot
-) -> None:
-    valid = val == val
+def _sumofsquares_update_nan(st: SumState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     if st.track:
         st.untouched[ri] = st.untouched[ri] & (val != val)
-    if isinstance(val, (np.float32, np.complex64)) and isinstance(st.out[ri], (np.float64, np.complex128)):
-        # Select between two float64 values, keeping the conversion out of the select.
-        real = np.float64(val.real)
-        imag = np.float64(val.imag)
-        st.out[ri] += real * real + imag * imag if valid else np.float64(0)
-    elif isinstance(val, bool):
-        st.out[ri] += val * val
+    if isinstance(val, bool):
+        st.sums[ri] += val * val
     elif isinstance(val, (float, complex, np.float32, np.complex64)):
-        # the 0 of the type of the square, see _sum_update_nan
-        square = val.real * val.real + val.imag * val.imag
-        st.out[ri] += square if valid else type(square)(0)
-    elif isinstance(st.out[ri], (float, complex, np.float32, np.complex64)):
+        wide = widen(val)
+        square = wide.real * wide.real + wide.imag * wide.imag
+        # the square of a nan is a nan, and the one comparison of it quicker
+        # than those of the two parts of a complex value; the 0 of the type of
+        # the square, see _sum_update_nan
+        st.sums[ri] += square if square == square else type(square)(0)
+    elif isinstance(st.sums[ri], (float, complex)):
         # integer input has no nan, see _sum_update_nan; squared in a float or complex dtype asked for
-        part = type(st.out[ri].real)(val)
-        st.out[ri] += part * part
+        part = type(st.sums[ri].real)(val)
+        st.sums[ri] += part * part
     else:
-        st.out[ri] += val.real * val.real + val.imag * val.imag
+        st.sums[ri] += val.real * val.real + val.imag * val.imag
 
 
 sumofsquares_k = build_kernel(
     "sumofsquares",
-    init=_init_zeros,
+    init=_sum_init,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,
+    gate=gate_sums,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
     rule=rule_sumofsquares,
     doc="Sum of the squared magnitudes of the values of every group",
-    state_bytes=_reduction_state_bytes,
+    state_bytes=_sum_state_bytes,
 )
 
 

@@ -71,6 +71,13 @@ them:
 - The products and the squared sums accumulate in `int64` or `uint64` by the sign of the input; the functions that hand
   out values of the group (`min`, `max`, `sort`, `cummin`, `cummax`, `topk`, `mode`, `first`, `last`) keep the dtype of
   the values, widened for a `fill_value` it does not hold.
+- The sums of floats narrower than `float64` (`sum`, `mean`, `sumofsquares`, `var`, `std`, `skew`, `kurt`, `trapezoid`
+  and their `nan` forms) are added up in `float64`, those of `complex64` in `complex128`, and rounded once into the
+  dtype of the result, the derived one or the one asked for (`float32` values in `float16` too), in every
+  implementation: a million `float32` values of `0.1` sum to `100000.0`. `np.sum` adds them in `float32`, so its last
+  digits may differ. The products and the running sums are computed in the dtype of the values. Those of `float16`
+  values are the exception: `prod` is computed in `float32`, and so are `cumsum` and `cumprod` in Numba, which has no
+  `float16`.
 - `bool` is for flags alone: the result of `all`, `any`, …, and flags handed out - `first` of flags takes it, `first` of
   integers and `sum` of flags refuse it. Strings take a dtype of strings ([Strings](#strings)).
 
@@ -145,8 +152,8 @@ a `ValueError` (a `TypeError` for labels that are not integers). A python call o
 answers `float64`, `5.0` included; an integer fill, and a `float64` fill of `float32` values, keep the dtype of the
 answer and raise an `OutOfRangeError` when the call runs where the answer cannot hold them (`300` among `int8`); a fill
 of a type the answer holds no value of is refused when the call is compiled. A `float16` value array is computed in
-`float32` from Python and rounded back, as `aggregate()` does (a fill beyond the range of `float16` keeps the answer in
-`float32`); from jitted code it raises a `NotImplementedError`. The rules:
+`float32` (a sum in `float64`) from Python and rounded back once, as `aggregate()` does (a fill beyond the range of
+`float16` keeps the answer in `float32`); from jitted code it raises a `NotImplementedError`. The rules:
 [conventions.md](conventions.md#the-kernels-of-the-numba-implementation).
 
 ## Input forms in detail

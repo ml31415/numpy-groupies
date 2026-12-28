@@ -181,6 +181,12 @@ forced_real_float_types = set(_with_nan_variants(name for name, spec in FUNCTION
 # the extremes, plain and running: a group is answered with one of its values, unchanged
 EXTREMES = frozenset(_with_nan_variants(["min", "max", "cummin", "cummax"]))
 
+# the functions that add up the values of a group, or numbers computed from them: floats in float64 at least, rounded
+# once into the dtype of the result (``dtypes.resolve_sum_dtype``)
+ADDING_FUNCTIONS = frozenset(
+    _with_nan_variants(["sum", "mean", "sumofsquares", "trapezoid", "var", "std", "skew", "kurt"])
+)
+
 # the squares of integers stay integers
 _INTEGER_SQUARES = frozenset(_with_nan_variants(["sumofsquares"]))
 

@@ -208,7 +208,7 @@ def test_group_path_is_decided_by_model(n_groups, n_threads, n_values, desired):
 
 
 def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill):
-    """The bytes the state of an operation holds per group, measured.
+    """The bytes of the state of an operation a thread writes per group, measured.
 
     Two states of the call, one with two groups and one with a single one:
     the arrays per group grow with the number of the groups, the constants
@@ -221,7 +221,14 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
     smaller = compiled(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
 
     def total(state):
-        return sum(field.nbytes for field in state if isinstance(field, np.ndarray))
+        # the results and the sums of one dtype are one array in two fields; an ``out`` apart from the sums is
+        # written by no thread, only by the finishing pass
+        fields = state._asdict()
+        sums = fields.get("sums", fields.get("squares"))
+        if sums is not None and sums.size and sums.dtype != fields["out"].dtype:
+            del fields["out"]
+        arrays = {(field.ctypes.data, field.nbytes) for field in fields.values() if isinstance(field, np.ndarray)}
+        return sum(nbytes for _, nbytes in arrays)
 
     return total(bigger) - total(smaller)
 
@@ -229,19 +236,21 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 @pytest.mark.parametrize(
     ("operation", "init", "values", "fill", "desired_f64", "desired_f32"),
     [
-        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
-        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
+        # a float32 result is added up in a float64 column of the state, a product of it is multiplied in float32
+        (reductions.sum_k, reductions._sum_init, None, np.nan, 9, 9),
+        (reductions.prod_k, reductions._prod_init, None, np.nan, 9, 5),
+        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 16),
         # the mean of integers keeps the two words of the exact sum beside the
         # answer and the count
         (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
         # (the tick mean fills with a tick)
         (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
-        (averaging.var_k, averaging._std_init, None, np.nan, 32, 24),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 28),
         (moments.skew_k, moments._moment_init, None, np.nan, 48, 44),
     ],
 )
 def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):
-    """The bytes an operation declares are the bytes its state holds.
+    """The bytes an operation declares are the bytes of its state a thread writes.
 
     The declaration is what the cost model measures the state against the
     cache of the machine with - a guess of eight bytes per number would be
@@ -263,7 +272,7 @@ def test_the_declared_state_bytes_match_the_state(operation, init, values, fill,
     f32_layout = StateLayout(f32, aux32, in32)
     assert declared(f64_layout) == desired_f64
     assert declared(f32_layout) == desired_f32
-    # and the declaration says what the state holds - measured with a fill
+    # and the declaration says what a thread writes - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
     assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)

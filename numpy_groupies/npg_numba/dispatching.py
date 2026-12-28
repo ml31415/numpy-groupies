@@ -237,9 +237,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         narrower dtype itself.  An extreme of floats asked for in a wider
         float dtype is computed in the dtype of the values as well: its
         kernel compares values and result of one width.  numba has no
-        float16: a result asked for in it is computed in the derived dtype,
-        or in float32 where float16 holds that one, and rounded once after
-        the kernel, by a running kernel as well."""
+        float16: a result asked for in it is computed in the derived dtype
+        (a sum in the one it is added up in, float64 at least), or in float32
+        where float16 holds the derived one, and rounded once after the
+        kernel, by a running kernel as well."""
         narrowing = resolve_narrowing(func, dtype, a_dtype, n_rows, fill_value, widens_extremes=True)
         if np.dtype(dtype) == FLOAT16:
             narrowing = narrowing or _FLOAT16_NARROWING
@@ -425,7 +426,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         rounds_to_float16 = False
         if not handle.assembles:
             # (the collecting function hands its values out as they are)
-            a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
+            a, rounds_to_float16 = widen_float16(a, func, fill_value, dtype)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
             a = _widen_real_into_complex(cast("npt.NDArray[np.number]", a), dtype)
         if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
@@ -670,7 +671,7 @@ def build_generic_aggregate(func: Callable[..., AScalar]) -> Callable[..., AResu
         call_dtype = scalar_dtype(a)
         # numba has no float16: a float32 answer is rounded back to the dtype
         # of the input, an answer of another dtype is the callable's own
-        a, rounds_to_float16 = widen_float16(a, fill_value, dtype)
+        a, rounds_to_float16 = widen_float16(a, None, fill_value, dtype)
         values_dtype = scalar_dtype(a)
         # dates and strings the loop takes from no function the caller compiled
         signature = (
@@ -778,8 +779,8 @@ _TABLE: dict[str, KernelPair] = merge_tables(_FAMILIES, "KERNELS")
 
 
 def state_bytes_per_group(func: str, dtype: np.dtype = np.dtype("float64")) -> int:
-    """The bytes the state of the operation holds per group (for the
-    benchmark of the thread counts)."""
+    """The bytes of the state a thread writes per group (for the benchmark of
+    the thread counts)."""
     pair = _TABLE[func]
     handle = pair.plain
     return handle.state_bytes_per_group_of(StateLayout(dtype, dtype, dtype))

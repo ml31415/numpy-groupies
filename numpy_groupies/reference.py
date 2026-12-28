@@ -2,7 +2,8 @@
 
 One numpy call per group; no bincount, no ufunc trick, no compiled kernel. Dtypes come from the numpy
 function of the same name, not from the package's widening policy, so the loop stays independent of
-the code it measures. The rules of a call are the package's own, so a refused call is refused in the same words:
+the code it measures; the floats of the functions that add up (``numpy_groupies.functions.ADDING_FUNCTIONS``)
+are widened before that call. The rules of a call are the package's own, so a refused call is refused in the same words:
 the fill, the dtype asked for and the arguments are checked by the entry step of the implementations
 (``numpy_groupies.entry``), the other checks and the refusal texts come from ``numpy_groupies.validation``, the
 default fills from ``numpy_groupies.fills``, and the fill of dates and durations and what numpy refuses of them
@@ -29,6 +30,7 @@ from numpy_groupies.fills import (
     default_fill_value,
     unwrap_scalar_fill,
 )
+from numpy_groupies.functions import ADDING_FUNCTIONS
 from numpy_groupies.inputs import resolve_value_column
 from numpy_groupies.registry import FuncName
 from numpy_groupies.temporal import (
@@ -308,15 +310,11 @@ def _sum_of_squares(values: npt.NDArray[np.floating], pos: npt.NDArray[np.intege
 
 def _spread_ref(spread: Callable[..., Any]) -> Callable[..., Any]:
     """The variance or the standard deviation of a group (``spread``: ``np.var`` or ``np.std``); None (the fill)
-    if the group has no more than ``ddof`` values. float16 values are computed in float32 and rounded back once,
-    as their squares sum beyond float16 where their mean does not; a variance beyond float16 is its infinity."""
+    if the group has no more than ``ddof`` values."""
 
     def one_group(values: npt.NDArray[np.number], pos: npt.NDArray[np.integer], ddof: int = 0) -> Any:
         if len(values) - ddof <= 0:
             return None
-        if values.dtype == np.float16:
-            with np.errstate(over="ignore"):
-                return np.float16(spread(values, ddof=ddof, dtype=np.float32))
         return spread(values, ddof=ddof)
 
     one_group.__name__ = spread.__name__
@@ -749,17 +747,20 @@ def _refuse_inexact_spreads_of_integers(name: str, values: np.ndarray, rows: npt
 def _prepare_group_values(values: np.ndarray, name: str, computing: np.dtype | None) -> np.ndarray:
     """The values of one group as the loop computes them: in ``computing`` where there is one, narrow integers
     widened to int64/uint64, as numpy accumulates them; the integers of a spread beyond float64 centred before
-    they become numbers of another dtype, and those of a moment as they are."""
+    they become numbers of another dtype, and those of a moment as they are. The narrower floats of a sum
+    are widened to float64 (complex64 to complex128), so that its result is rounded once: numpy adds them in
+    their own dtype.
+    Example: the sum of ``[0.1, 0.2, 0.4]`` in float32 is ``0.7``, where ``np.sum`` gives ``0.70000005``."""
     if name in _REF_MOMENTS and values.dtype.kind in "iub":
         return values
     if name in _REF_VARIANCES:
         values = _centre_integers_beyond_floats(values)
     if computing is not None:
-        return values.astype(computing)
-    if values.dtype.kind == "i" and values.dtype.itemsize < 8:
-        return values.astype(np.int64)
-    if values.dtype.kind == "u" and values.dtype.itemsize < 8:
-        return values.astype(np.uint64)
+        values = values.astype(computing)
+    if name in ADDING_FUNCTIONS and values.dtype.kind in "fc":
+        return values.astype(np.result_type(values.dtype, np.float64))
+    if computing is None and values.dtype.kind in "iu" and values.dtype.itemsize < 8:
+        return values.astype(np.int64 if values.dtype.kind == "i" else np.uint64)
     return values
 
 

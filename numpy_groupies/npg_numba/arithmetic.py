@@ -1,14 +1,26 @@
-"""The products and quotients of the kernels, chosen by the types of the two
-operands when a kernel is compiled: real with real plainly, a complex number
-with a real one part by part (C99 Annex G, mixed-mode arithmetic), so that a nan
-or an infinity stays in its part, and two complex numbers by numpy's formulas.
-numba's own arithmetic turns the real operand into a complex number first."""
+"""The width the kernels add values up in (``widen``), and their products and
+quotients, chosen by the types of the two operands when a kernel is compiled:
+real with real plainly, a complex number with a real one part by part (C99
+Annex G, mixed-mode arithmetic), so that a nan or an infinity stays in its
+part, and two complex numbers by numpy's formulas.  numba's own arithmetic
+turns the real operand into a complex number first."""
 
 from typing import Any
 
 import numpy as np
 
 from numpy_groupies.npg_numba.jit import njit_stable
+
+
+@njit_stable
+def widen(x: Any) -> Any:
+    """The number in the width a sum is added up in (``dtypes.resolve_sum_dtype``): a float32 as a float64, a
+    complex64 as a complex128, any other as it is."""
+    if isinstance(x, np.float32):
+        return np.float64(x)
+    if isinstance(x, np.complex64):
+        return np.complex128(x)
+    return x
 
 
 @njit_stable

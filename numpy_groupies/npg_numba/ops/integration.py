@@ -5,24 +5,27 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numba.arithmetic import multiply
+from numpy_groupies.dtypes import resolve_sum_dtype
+from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import fill_differs
 from numpy_groupies.npg_numba.kernel.rules import rule_float
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, gate_sums
 
 
 def _trapezoid_state_bytes(layout: StateLayout) -> int:
     """The bytes of state per group: the sum, the last value and two flags."""
-    return layout.out_dtype.itemsize + layout.in_dtype.itemsize + 1 + 1
+    return resolve_sum_dtype(layout.out_dtype).itemsize + layout.in_dtype.itemsize + 1 + 1
 
 
 class TrapezoidState(NamedTuple):
-    """``out`` is the integral, the result array, ``prev`` the previous sample,
-    ``pending`` the groups awaiting their first sample, ``untouched`` the
-    groups without values."""
+    """``out`` is the result array, ``sums`` the integral so far
+    (``kernel.sums``), ``prev`` the previous sample, ``pending`` the groups
+    awaiting their first sample, ``untouched`` the groups without values."""
 
     out: npt.NDArray[np.inexact]
+    sums: npt.NDArray[np.inexact]
     prev: npt.NDArray[np.number]
     pending: npt.NDArray[np.bool_]
     untouched: npt.NDArray[np.bool_]
@@ -40,8 +43,10 @@ def _trapezoid_init(
 ) -> TrapezoidState:
     track = fill_differs(fill_value, forced_fill)
     untouched = np.ones(n_groups, np.bool_) if track else np.empty(0, np.bool_)
+    out, sums = allocate_out_and_sums(n_groups, out_dtype)
     return TrapezoidState(
-        np.zeros(n_groups, out_dtype),
+        out,
+        sums,
         np.empty(n_groups, in_dtype),
         np.ones(n_groups, np.bool_),
         untouched,
@@ -55,7 +60,7 @@ def _trapezoid_update(st: TrapezoidState, ri: int, i: int, val: float, fill_valu
     if st.pending[ri]:
         st.pending[ri] = False
     else:
-        st.out[ri] += multiply(st.prev[ri] + val, 0.5 * dx)
+        st.sums[ri] += multiply(st.prev[ri] + widen(val), 0.5 * dx)
     st.prev[ri] = val
 
 
@@ -67,6 +72,7 @@ trapezoid_k = build_kernel(
     "trapezoid",
     init=_trapezoid_init,
     update=_trapezoid_update,
+    gate=gate_sums,
     untouched=_trapezoid_untouched,
     forced_fill=0,
     rule=rule_float,
