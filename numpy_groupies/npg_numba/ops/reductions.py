@@ -180,6 +180,10 @@ def _sum_update_nan(st: SumState, ri: int, i: int, val: float, fill_value: float
         st.sums[ri] += val
 
 
+def _sum_gate(st: SumState, n_values: int) -> None:
+    write_sums(st.out, st.sums)
+
+
 @njit_stable
 def _combine_untouched(acc: ReductionState | SumState, other: ReductionState | SumState) -> None:
     """The groups that neither chunk touched stay untouched."""
@@ -201,7 +205,7 @@ sum_k = build_kernel(
     update=_sum_update,
     update_nan=_sum_update_nan,
     # the gate writes every sum, the finish hands them on
-    gate=write_sums,
+    gate=_sum_gate,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
@@ -832,7 +836,7 @@ sumofsquares_k = build_kernel(
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,
     # the gate writes every sum, the finish hands them on
-    gate=write_sums,
+    gate=_sum_gate,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,

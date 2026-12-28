@@ -63,6 +63,10 @@ def _trapezoid_update(st: TrapezoidState, ri: int, i: int, val: float, fill_valu
     st.prev[ri] = val
 
 
+def _trapezoid_gate(st: TrapezoidState, n_values: int) -> None:
+    write_sums(st.out, st.sums)
+
+
 def _trapezoid_untouched(st: TrapezoidState) -> npt.NDArray[np.bool_]:
     return st.untouched
 
@@ -72,7 +76,7 @@ trapezoid_k = build_kernel(
     init=_trapezoid_init,
     update=_trapezoid_update,
     # the gate writes every sum, the finish hands them on
-    gate=write_sums,
+    gate=_trapezoid_gate,
     untouched=_trapezoid_untouched,
     forced_fill=0,
     rule=rule_float,

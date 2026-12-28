@@ -46,7 +46,7 @@ from numpy_groupies.cache import (
 )
 from numpy_groupies.npg_numba import jit, words
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
-from numpy_groupies.npg_numba.kernel import checks
+from numpy_groupies.npg_numba.kernel import checks, sums
 from numpy_groupies.npg_numba.ops import averaging, exact_moments
 from numpy_groupies.tests.helpers import compose_import_blocker
 
@@ -664,9 +664,9 @@ def test_overload_implementations_are_registered():
         words.split_into_words,
         averaging._add_to_mean,
         averaging._mean_in_kind_of_fill,
-        averaging._write_integer_means,
+        averaging._write_means,
         averaging._combine_mean_states,
-        averaging._mean_of_group,
+        sums.allocate_out_and_sums,
     ):
         assert stub in _OVERLOADS, stub
     assert averaging._combine_std_states in _OVERLOADS

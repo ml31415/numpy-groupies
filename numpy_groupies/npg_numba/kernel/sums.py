@@ -1,13 +1,13 @@
 """The column of a state the kernels add values up in, beside the array of the results."""
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any
 
 import numba as nb
 import numpy as np
 
 from numpy_groupies.dtypes import resolve_sum_dtype
-from numpy_groupies.npg_numba.jit import register_overload
+from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 
 
 def allocate_out_and_sums(n_groups: int, out_dtype: np.dtype) -> tuple[np.ndarray, np.ndarray]:
@@ -38,19 +38,9 @@ def _allocate_out_and_sums_overload(n_groups: int, out_dtype: np.dtype) -> Calla
     return _impl_apart
 
 
-class _SumsAndResults(Protocol):
-    """What the states that add up have in common."""
-
-    @property
-    def out(self) -> np.ndarray: ...
-    @property
-    def sums(self) -> np.ndarray: ...
-
-
-def write_sums(st: _SumsAndResults, n_values: int) -> None:
-    """The gate of the kernels whose results are the sums themselves: writes them into ``out``, each rounded once;
-    nothing where the sums are in ``out`` already."""
-    out, sums = st.out, st.sums
+@njit_stable
+def write_sums(out: np.ndarray, sums: np.ndarray) -> None:
+    """Write the sums of the groups into ``out``, each rounded once; nothing to do where both are one array."""
     if out is not sums:
         for g in range(out.size):
             out[g] = sums[g]

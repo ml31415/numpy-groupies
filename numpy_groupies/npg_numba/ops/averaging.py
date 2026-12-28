@@ -19,7 +19,7 @@ from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
-from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, count_out_and_sum_bytes
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, count_out_and_sum_bytes, write_sums
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.npg_numba.words import (
@@ -314,10 +314,14 @@ def _write_means_overload(st: MeanState | IntegerMeanState) -> Callable[..., Non
         return _impl_integer
 
     def _impl_inexact(st: MeanState | IntegerMeanState) -> None:
-        out: np.ndarray = st.out
-        sums, counts, fill = st.sums, st.tallies, st.fill[0]
-        for g in range(out.size):
-            out[g] = divide(sums[g], counts[g]) if counts[g] > 0 else fill
+        # divided in place: with ``out`` as the target, which may be the same
+        # array, the compiler keeps a branch per group (seven times as long
+        # for a million groups of about one float64 value, measured)
+        sums: np.ndarray = st.sums
+        counts, fill = st.tallies, st.fill[0]
+        for g in range(sums.size):
+            sums[g] = divide(sums[g], counts[g]) if counts[g] > 0 else fill
+        write_sums(st.out, sums)
 
     return _impl_inexact
 
