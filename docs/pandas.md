@@ -137,7 +137,7 @@ mapping:
 | Column | What is answered |
 | ------ | ---------------- |
 | Nullable numbers and booleans with a missing value | computed as `float64`; integers a float does not hold (2\*\*53 + 1) are refused with a `LossyConversionError`, but for `count`, `any` and `all` |
-| Categories of strings or numbers, `pl.Enum` | `count`, `nunique`, `first` and `last`, which hand out the value and not the dtype of the categories. `min`, `max` and arithmetic are refused: numpy does not know the order of the categories |
+| Categories of strings or numbers, `pl.Enum` | `count`, `nunique`, `first` and `last`, which hand out the value and not the dtype of the categories; of numbers `any` and `all` as well. `min`, `max` and arithmetic are refused: numpy does not know the order of the categories |
 | Dates with a time zone | in polars `count`, `nunique`, `any` and `all`; in pandas refused |
 | Periods, intervals, sparse numbers, decimals, integers of 128 bits, times of day, lists, structs | refused |
 | Python objects | taken as strings, where all but the missing ones are; other objects are refused |
@@ -184,8 +184,9 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 - **The nans of the values are skipped or they poison, by name.** `skipna=True` (the default, as in pandas) calls
   `nansum`, `nanmean`, ...; `skipna=False` calls `sum`, `mean`, ... and a nan in a group makes the answer of the group a
   nan. `any` and `all` answer no nan: without `skipna` a nan is true, as in numpy and pandas, and where the missing
-  value of a nullable column would decide the answer of a group, the call is refused (pandas answers `NA`). The argument
-  is taken by `groupby` and by every reduction. Nothing in between exists: there is no `min_count`.
+  value of a nullable or a categorical column would decide the answer of a group, the call is refused (pandas answers
+  `NA`, and refuses categories). The argument is taken by `groupby` and by every reduction. Nothing in between exists:
+  there is no `min_count`.
 - **`npg.count` is not the `count` of pandas.** As a function of the package it is `len` and counts every value; the
   `count` of the groupby object is `nanlen`.
 - **`min` and `max` of strings without `skipna` answer a missing value** where a string of the group is missing, as
