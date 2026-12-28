@@ -24,6 +24,7 @@ from numpy_groupies.functions import (
     has_float_result_of_integers,
     has_position_result,
     has_values_result,
+    takes_complex_values,
     takes_strings,
 )
 from numpy_groupies.machine import MEMORY_LIMIT_BYTES
@@ -688,6 +689,12 @@ def check_string_function(func: Any) -> None:
     if isinstance(func, str) and not takes_strings(func):
         known = ", ".join(name for name, spec in FUNCTIONS.items() if spec.strings)
         raise TypeError(STRINGS_NOT_TAKEN.format(func=func, known=known))
+
+
+def check_complex_function(func: Any) -> None:
+    """Refuse a function that is not defined for complex values for a column of them; a callable is not asked."""
+    if not takes_complex_values(func):
+        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
 
 
 def is_numeric_dtype(dtype: Any) -> bool:

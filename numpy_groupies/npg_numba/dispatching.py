@@ -190,11 +190,8 @@ def _has_real_dtype(a: AValue) -> bool:
 
 
 def _should_fall_back(handle: KernelHandle, a: AValue) -> bool:
-    """Whether the driver cannot take the values: ``handle.placeable`` says, by default complex values
-    (``array`` sets ``placeable``; ``skew`` and ``kurt`` rely on the default for their refusal)."""
-    if handle.placeable is not None:
-        return not handle.placeable(getattr(a, "dtype", None))
-    return getattr(getattr(a, "dtype", None), "kind", "") == "c"
+    """Whether the driver cannot take the values, by their dtype (``handle.placeable``)."""
+    return handle.placeable is not None and not handle.placeable(getattr(a, "dtype", None))
 
 
 def _widen_real_into_complex(a: npt.NDArray[np.number], dtype: npt.DTypeLike) -> npt.NDArray[np.number]:
@@ -212,7 +209,7 @@ def _driver_fill(handle: KernelHandle, fill_value: AFillValue) -> AFillScalar:
 def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult]:
     """The python wrapper of one operation: it resolves the dtype and the fill
     (memoized on the plain 1d fast path) and calls the driver; values the
-    driver cannot take go to ``handle.fallback`` or raise ``handle.refusal``.
+    driver cannot take go to ``handle.fallback``.
     """
     # the own arguments of the operation, taken off the keywords by name and
     # handed to the driver in the order of the table (checked, and the ``k``
@@ -273,6 +270,7 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         return compose_result_with_placeholders(compute, narrowing, func, fill_value)
 
     def hand_over(
+        fallback: Callable[..., AResult],
         group_idx: npt.NDArray[np.integer],
         a: AValue,
         size: int | tuple[int, ...] | npt.NDArray[np.integer] | None,
@@ -285,11 +283,9 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
         kwargs: dict[str, Any],
     ) -> AResult:
         """The result of values the driver cannot take (``_should_fall_back``): of ``handle.fallback``, which
-        takes the own arguments by name, or the refusal of the operation (``handle.refusal``)."""
-        if handle.fallback is None:
-            raise TypeError(handle.refusal)
+        takes the own arguments by name."""
         own = dict(zip(extra_names, extra, strict=True))
-        return handle.fallback(
+        return fallback(
             group_idx,
             a,
             func,
@@ -429,8 +425,10 @@ def build_aggregate_op(func: str, handle: KernelHandle) -> Callable[..., AResult
             a, rounds_to_float16 = widen_float16(a, func, fill_value, dtype)
         if is_extreme and dtype is not None and is_complex_dtype(dtype) and _has_real_dtype(a):
             a = _widen_real_into_complex(cast("npt.NDArray[np.number]", a), dtype)
-        if (handle.fallback is not None or handle.refusal is not None) and _should_fall_back(handle, a):
-            return hand_over(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx, extra, kwargs)
+        if handle.fallback is not None and _should_fall_back(handle, a):
+            return hand_over(
+                handle.fallback, group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx, extra, kwargs
+            )
         # the fast path, the point of this wrapper, written out here: plain 1d input, everything checked in one
         # compiled call with the plan of the dtype and the fill memoized (as a function of its own, with the driver
         # call of ``aggregate_validated`` shared, it cost 3-5 % of a call of 10 values; the tail is called only

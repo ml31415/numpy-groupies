@@ -46,6 +46,7 @@ from numpy_groupies.validation import (
     FUNC_NOT_A_FUNCTION,
     FUNCTION_TAKES_NO_ARGUMENT,
     GROUP_IDX_TOO_MANY_DIMS,
+    LENGTH_MISMATCH_OR_SCALAR,
     NON_INTEGER_GROUP_IDX,
     OUT_ONLY_NUMBA,
     OUTPUT_SIZE_DIMENSIONS,
@@ -672,6 +673,13 @@ _SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES = [
     for value_id, value in (("python float", 2.5), ("0d array", np.array(2.5)))
 ]
 
+# a call wrong in the dtype of the values and in their number is refused for the number, in every implementation
+_VALUES_NOT_TAKEN_OF_ANOTHER_LENGTH = [
+    _refused_in_words(
+        _TWO_LABELS, np.array([1j, 2j, 3j]), "skew", words=LENGTH_MISMATCH_OR_SCALAR, id="complex values of another length"
+    ),
+]
+
 # the input the validation of the package refuses - the words are the ones of ``numpy_groupies.validation``, and
 # every path into a computation says the same ones
 _VALIDATION_CASES = [
@@ -682,6 +690,7 @@ _VALIDATION_CASES = [
     *_ARGUMENTS_NOT_TAKEN,
     *_FUNCS_NAMING_NOTHING,
     *_SCALAR_INPUT_OF_FUNCTIONS_NEEDING_VALUES,
+    *_VALUES_NOT_TAKEN_OF_ANOTHER_LENGTH,
 ]
 
 

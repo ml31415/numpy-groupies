@@ -52,6 +52,7 @@ class FunctionSpec(NamedTuple):
     ``one_per_item``  one value per input item, not per group
     ``position``      the answer is a position in the input
     ``strings``       takes strings: counts, orders or hands out values, computes nothing with them
+    ``complex_values``  takes complex values: is defined for them
     """
 
     fill: AFillValue
@@ -61,6 +62,7 @@ class FunctionSpec(NamedTuple):
     one_per_item: bool = False
     position: bool = False
     strings: bool = False
+    complex_values: bool = True
 
 
 _DDOF = (Extra("ddof", "int", 0),)
@@ -81,8 +83,8 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "trapezoid": FunctionSpec(0, FLOAT, (Extra("dx", "float", 1.0),)),
     "var": FunctionSpec(nan, REAL_FLOAT, _DDOF),
     "std": FunctionSpec(nan, REAL_FLOAT, _DDOF),
-    "skew": FunctionSpec(nan, FLOAT),
-    "kurt": FunctionSpec(nan, FLOAT),
+    "skew": FunctionSpec(nan, FLOAT, complex_values=False),
+    "kurt": FunctionSpec(nan, FLOAT, complex_values=False),
     "all": FunctionSpec(False, bool),
     "any": FunctionSpec(False, bool),
     "allnan": FunctionSpec(False, bool, nan_variant=False),
@@ -142,6 +144,12 @@ def takes_strings(name: object) -> bool:
     """Whether the function takes strings as its values."""
     spec = function_spec(name)
     return spec is not None and spec.strings
+
+
+def takes_complex_values(name: object) -> bool:
+    """Whether the function takes complex values; a callable is not asked."""
+    spec = function_spec(name)
+    return spec is None or spec.complex_values
 
 
 def hands_out_values(name: object) -> bool:

@@ -33,6 +33,7 @@ from numpy_groupies.validation import (
     INTEGER_KINDS,
     STRING_KINDS,
     TEMPORAL_KINDS,
+    check_complex_function,
     check_integers_fit_dtype,
     check_requested_string_dtype,
     check_scalar_input,
@@ -231,6 +232,8 @@ def resolve_output_dtype(
         check_string_function(func_str)
     elif is_bytes_dtype(a_dtype) and isinstance(func_str, str):
         raise TypeError(BYTES_NOT_TAKEN)
+    elif a_dtype.kind == "c":
+        check_complex_function(func_str)
     if dtype is not None:
         # (checked against the function and the values at the entry of the call, ``validation.check_requested_dtype``)
         return np.dtype(dtype)

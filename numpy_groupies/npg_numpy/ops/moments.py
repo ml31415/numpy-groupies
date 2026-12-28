@@ -9,12 +9,11 @@ from typing import cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_complex_input
 from numpy_groupies.exact import exact_integer_group_sums
 from numpy_groupies.npg_numpy.ops.averaging import is_integer_sum_beyond_floats
 from numpy_groupies.npg_numpy.ops.reductions import first_op, sum_real_groups
 from numpy_groupies.typing import AScalar
-from numpy_groupies.validation import INT64_MAX, MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.validation import INT64_MAX
 
 # the sign bit of an int64 as a uint64: flipped, it orders int64 values as uint64
 _SIGN_BIT = np.uint64(2**63)
@@ -93,8 +92,6 @@ def _moment_op(
     """``formula(n, s2, s_order)`` of every group of at least ``order`` values,
     ``s_k`` the sum of the k-th powers of the deviations; nan below, 0.0 for a
     group without spread."""
-    if is_complex_input(a):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
     if is_integer_sum_beyond_floats(a):
         # float64 would round the deviations: their powers from the exact ones, ``n`` times the deviations, in
         # which the scale of the moments cancels

@@ -48,7 +48,6 @@ from numpy_groupies.validation import (
     BYTES_NOT_TAKEN,
     GROUP_IDX_TOO_MANY_DIMS,
     LENGTH_MISMATCH_OR_SCALAR,
-    MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
     NON_INTEGER_GROUP_IDX,
     NUMERIC_KINDS,
@@ -72,6 +71,7 @@ from numpy_groupies.validation import (
     OutOfRangeError,
     check_callable_results_are_strings,
     check_complex_dtype,
+    check_complex_function,
     check_fill_held,
     check_group_idx_rows,
     check_indices_in_range,
@@ -568,9 +568,9 @@ def _check_values_for_function(funcname: str | Callable[..., AScalar], values_ty
         check_string_function(funcname)
     elif values_type is int and any(isinstance(value, bytes) for value in vals):
         raise TypeError(BYTES_NOT_TAKEN)
-    elif values_type is complex and funcname.removeprefix("nan") in ("skew", "kurt"):
+    elif values_type is complex:
         # by the kind of the values, as the other implementations: also of no value and of a nan
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+        check_complex_function(funcname)
 
 
 def _drop_skipped_rows(idx: Sequence[Any], vals: Sequence[Any]) -> tuple[Sequence[int], Sequence[Any], Sequence[Any]]:

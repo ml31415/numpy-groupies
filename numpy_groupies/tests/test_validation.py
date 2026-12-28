@@ -45,6 +45,7 @@ from numpy_groupies.validation import (
     check_callable_results_are_strings,
     check_callable_results_are_temporal,
     check_complex_dtype,
+    check_complex_function,
     check_fill_held,
     check_function_arguments,
     check_group_idx_rows,
@@ -1326,6 +1327,8 @@ def _case_of(check, arguments, *refusal, case):
         (check_string_function, ("array",)),
         (check_string_function, ("mode",)),
         _case_of(check_string_function, (last_value,), case="a callable"),
+        (check_complex_function, ("nanmean",)),
+        _case_of(check_complex_function, (last_value,), case="a callable"),
         (check_quantile_arguments, ("quantile", 0, "linear")),
         (check_quantile_arguments, ("quantile", 1.0, "nearest")),
         (check_quantile_arguments, ("nanquantile", np.float32(0.5), "higher")),
@@ -1388,6 +1391,12 @@ def test_check_takes(check, arguments):
                 "nanmean is not defined for strings - they are counted, ordered and handed out, by: first, last, "
                 "len, nunique, max, min, argmax, argmin, sort, array, topk, mode"
             ),
+        ),
+        (
+            check_complex_function,
+            ("nanskew",),
+            TypeError,
+            "the skewness and the kurtosis are not defined for complex values",
         ),
         # a call wrong in the quantile and in the method is refused for the quantile
         (check_quantile_arguments, ("percentile", 101, "cubic"), ValueError, "Percentiles must be in the range [0, 100]"),
