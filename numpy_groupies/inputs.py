@@ -49,9 +49,10 @@ from numpy_groupies.validation import (
 def is_masked(values: Any) -> bool:
     """Whether the values are a masked array, or a list or a tuple that holds one: ``(labels, np.ma.array(labels))``."""
     if isinstance(values, (list, tuple)):
-        # (the first item tells rows, which are few, from numbers and strings, which are not looked at one by one)
+        # (the first item tells rows from numbers and strings, which are not looked at one by one; of the rows the types
+        # are asked for: one pass)
         is_of_rows = len(values) > 0 and hasattr(values[0], "__len__") and not isinstance(values[0], (str, bytes))
-        return is_of_rows and any(map(is_masked, values))
+        return is_of_rows and any(issubclass(row_type, np.ma.MaskedArray) for row_type in set(map(type, values)))
     return isinstance(values, np.ma.MaskedArray)
 
 
