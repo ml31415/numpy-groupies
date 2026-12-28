@@ -21,8 +21,8 @@ from typing import Any, Generic, NamedTuple, NoReturn, Self, TypeVar
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.functions import func_argument_names
-from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.functions import EXTREMES, func_argument_names, takes_strings
+from numpy_groupies.inputs import are_strings, cast_into_native_order
 from numpy_groupies.labeling import (
     MISSING_VALUES,
     combine_dense_labels,
@@ -58,6 +58,8 @@ from numpy_groupies.validation import (
     LABEL_KEYS_NOT_LABELS,
     NEGATIVE_INDICES,
     NUMERIC_KINDS,
+    STRING_KINDS,
+    TEMPORAL_KINDS,
     LossyConversionError,
     check_function_arguments,
 )
@@ -83,8 +85,6 @@ TResult = TypeVar("TResult")
 _KINDS_WITH_MISSING = "fcmM"
 # the labels of one key, its uniques, and whether rows are dropped (label ``len(uniques)``)
 _LabeledKey = tuple[npt.NDArray[Any], npt.NDArray[Any], bool]
-# a column of the frame, the function over it that a column of the result is, and the keywords of the function
-_AskedResult = tuple[Any, str, dict[str, Any]]
 
 
 class GroupingFunctions(NamedTuple):
@@ -140,6 +140,16 @@ class ValueColumn(NamedTuple):
 
     values: npt.NDArray[Any]
     find_missing: Callable[[], npt.ArrayLike] | None = None
+
+
+class _AskedResult(NamedTuple):
+    """A column of the result: the column of the frame it is a function of, that function and its keywords.  ``read``
+    holds the values where they were read to tell whether the function is defined for them."""
+
+    column: Any
+    func: str
+    kwargs: dict[str, Any]
+    read: ValueColumn | None = None
 
 
 # the functions whose result holds no value of the column: whether one is there or true, and how many differ
@@ -842,27 +852,47 @@ class GroupBy(Generic[TResult]):
             raise KeyError(GROUPBY_COLUMN_NOT_FOUND.format(name=name))
         return columns
 
-    def _list_value_columns(self, *, numeric_only: bool) -> list[Any]:
-        """The selected columns - without a selection every column that is no key, numeric where asked."""
+    def _ask_every_column(self, func: str, kwargs: dict[str, Any]) -> list[_AskedResult]:
+        """The function over the selected columns - without a selection over the ones it covers of those that are no
+        key: a function that computes with the values the numeric ones, ``min`` and ``max`` every one they are defined
+        for, a function that hands out or counts the values every one."""
         if self._selection is not None:
-            return list(self._selection)
+            return [_AskedResult(column, func, kwargs) for column in self._selection]
         keys = {column for by in self._by for column in self._frame.find_columns(by)}
-        columns = [column for column in self._frame.list_columns() if column not in keys]
-        if numeric_only:
-            columns = [column for column in columns if self._frame.is_numeric(column)]
-        return columns
+        plain, _ = _REDUCTIONS[func]
+        asked = []
+        for column in self._frame.list_columns():
+            if column in keys:
+                continue
+            is_covered = (takes_strings(plain) and plain not in EXTREMES) or self._frame.is_numeric(column)
+            read = self._read_ordered(column, func) if not is_covered and plain in EXTREMES else None
+            if is_covered or read is not None:
+                asked.append(_AskedResult(column, func, kwargs, read))
+        return asked
+
+    def _read_ordered(self, column: Any, func: str) -> ValueColumn | None:
+        """The values of a column that is not numeric where ``min`` and ``max`` are defined for them: dates, durations
+        and strings, python objects that are strings but for the missing ones among them.  None for the others, and for
+        a column that is refused (``get_values``), as categories are."""
+        try:
+            values, find_missing = read = self._frame.get_values(column, func)
+            if values.dtype.kind != "O" or find_missing is None:
+                return read if values.dtype.kind in NUMERIC_KINDS + TEMPORAL_KINDS + STRING_KINDS else None
+            missing = np.asarray(find_missing(), dtype=bool)
+            return ValueColumn(values, lambda: missing) if are_strings(values[~missing]) else None
+        except (NotImplementedError, TypeError, ValueError):
+            return None
 
     def _reduce_column(self, asked: _AskedResult, skipna: bool) -> npt.NDArray[Any]:
         """One function over one column, by the groups; what is refused of its values names the column."""
-        column, func, kwargs = asked
+        column, func, kwargs, read = asked
         if func == "size":
             return self._count_rows()
         own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
         grouping = self.grouping
         try:
-            by_label = _reduce_values(
-                self._functions, grouping, self._frame.get_values(column, func), func, skipna, own
-            )
+            values = self._frame.get_values(column, func) if read is None else read
+            by_label = _reduce_values(self._functions, grouping, values, func, skipna, own)
         except (TypeError, ValueError, OverflowError, NotImplementedError) as error:
             name = self._frame.name_column(column)
             message = GROUPBY_COLUMN_REFUSED.format(name="without a name" if name is None else repr(name), error=error)
@@ -891,13 +921,13 @@ class GroupBy(Generic[TResult]):
             column_name, func = asked
             columns = self._find_columns(column_name)
         elif self._as_column:
-            column_name, func, columns = None, asked, self._list_value_columns(numeric_only=False)
+            column_name, func, columns = None, asked, list(self._selection or ())
         else:
             raise TypeError(AGG_RESULT_NOT_READ.format(name=name, asked=asked))
         if len(columns) > 1:
             raise ValueError(GROUPBY_NAME_AMBIGUOUS.format(name=column_name))
         _check_functions([func], kwargs)
-        return columns[0], func, kwargs
+        return _AskedResult(columns[0], func, kwargs)
 
     def agg(self, func: Any = None, *, skipna: bool | None = None, **kwargs: Any) -> TResult:
         """The selected columns aggregated by group, as the result type of the frame.
@@ -918,7 +948,7 @@ class GroupBy(Generic[TResult]):
             if isinstance(func, Mapping):
                 _check_functions(list(func.values()), kwargs)
                 asked = [
-                    (column, column_func, _select_arguments(column_func, kwargs))
+                    _AskedResult(column, column_func, _select_arguments(column_func, kwargs))
                     for name, column_func in func.items()
                     for column in self._find_columns(name)
                 ]
@@ -926,9 +956,8 @@ class GroupBy(Generic[TResult]):
                 _check_functions([func], kwargs)
                 if func == "size":
                     return self.size()
-                columns = self._list_value_columns(numeric_only=func not in ("count", "nunique", "first", "last"))
-                asked = [(column, func, kwargs) for column in columns]
-            columns = [column for column, _, _ in asked]
+                asked = self._ask_every_column(func, kwargs)
+            columns = [result.column for result in asked]
             names = [self._frame.name_column(columns[0])] if as_column else self._frame.name_columns(columns)
         names = self._frame.compose_result_names(self.grouping.names, names)
         results = [self._reduce_column(result, skip) for result in asked]

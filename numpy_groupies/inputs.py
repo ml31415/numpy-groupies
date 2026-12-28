@@ -59,6 +59,11 @@ def cast_into_native_order(x: Any) -> Any:
     return x.astype(x.dtype.newbyteorder("="))
 
 
+def are_strings(values: npt.NDArray[np.object_]) -> bool:
+    """Whether the objects of an array of one dimension are strings, all of them: one pass that asks for their types."""
+    return all(issubclass(value_type, str) for value_type in set(map(type, values)))
+
+
 def resolve_value_column(a: Any) -> Any:
     """The values of a call in native byte order, an object column cast into numpy's dtype of strings;
     any other values as they are.
@@ -80,7 +85,7 @@ def resolve_value_column(a: Any) -> Any:
         return a
     values = np.asarray(a)
     flat = values.ravel()
-    if not all(issubclass(value_type, str) for value_type in set(map(type, flat))):
+    if not are_strings(flat):
         raise object_column_refusal(next(value for value in flat if not isinstance(value, str)))
     # (cast into the width of the longest string: faster than numpy's own search for it)
     return values.astype(f"<U{max(map(len, flat), default=1)}")

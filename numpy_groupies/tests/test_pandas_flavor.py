@@ -118,13 +118,21 @@ def test_groupby_single_column_returns_series(frame):
 
 
 @pytest.mark.parametrize(
-    ("func", "kwargs"), [pytest.param("mean", {"numeric_only": True}, id="mean"), pytest.param("first", {}, id="first")]
+    ("func", "left_out", "kwargs"),
+    [
+        pytest.param("mean", [], {"numeric_only": True}, id="mean"),
+        pytest.param("first", [], {}, id="first"),
+        # (pandas refuses the extremes of categories without an order)
+        pytest.param("min", ["cat"], {}, id="min"),
+        pytest.param("max", ["cat"], {}, id="max"),
+    ],
 )
-def test_groupby_all_columns(frame, func, kwargs):
-    """Without a selection: every numeric column, and for ``first`` every column, the strings with missing
-    ones included.  The categorical and the nullable column keep their dtype in pandas alone."""
+def test_groupby_all_columns(frame, func, left_out, kwargs):
+    """Without a selection: every numeric column, for ``first`` every column, the strings with missing ones
+    included, and for ``min`` and ``max`` every one but the categories.  The categorical and the nullable
+    column keep their dtype in pandas alone."""
     actual = getattr(frame.npg.groupby("num"), func)()
-    desired = getattr(frame.groupby("num"), func)(**kwargs)
+    desired = getattr(frame.drop(columns=left_out).groupby("num"), func)(**kwargs)
     pd.testing.assert_frame_equal(actual, desired, check_index_type=False, check_dtype=False, check_categorical=False)
 
 

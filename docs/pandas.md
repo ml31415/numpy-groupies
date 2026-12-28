@@ -100,11 +100,21 @@ g["word"].min()
 | ---- | ------- |
 | `npg.groupby(data, by, sort=True, dropna=True, skipna=True, label=None)` | `by`: a key or a list of keys, see [The keys](#the-keys) |
 | `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`); a selection is not narrowed by another one |
-| `sum prod mean median std var min max first last any all nunique count quantile(q)` | the reductions; without a selection over every numeric column that is no key |
+| `sum prod mean median std var min max first last any all nunique count quantile(q)` | the reductions, see [Without a selection](#without-a-selection) for the columns they cover |
 | `g.size()` | the rows of every group |
 | `g.agg("sum")`, `g.agg({"x": "sum", "y": "mean"})` | by name, or by column |
 | `g.agg(total=("x", "sum"))`, `g["x"].agg(total="sum")` | named (also with `pd.NamedAgg`): a frame of the results; the second one for one column, or a `Series`. `"size"` counts the rows here as well. A selected column may be named again, which pandas refuses: `g["x"].agg(total=("x", "sum"))`, `g["x"].agg({"x": "sum"})` |
 | `g.ngroups`, `g.grouping` | the number of the groups; the group labels of the rows and the keys of the groups |
+
+### Without a selection
+
+A reduction covers the columns that are no key and that it is defined for:
+
+| Functions | Columns |
+| --------- | ------- |
+| `count`, `nunique`, `first`, `last` | every one; a column whose values are not taken (see [The values](#the-values)) is refused by its name |
+| `min`, `max` | numbers, booleans, dates, durations and strings, python objects that are all strings but for the missing ones among them; every other column is left out, as categories and dates with a time zone |
+| the others | numbers and booleans; `g["day"].mean()` or `g.agg({"day": "mean"})` asks for the mean of dates |
 
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and
 `npg.size` are `npg.len`.
@@ -194,6 +204,9 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   with `skipna=False`.
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64`
   with nans, and the answer is of a numpy dtype (see [The values](#the-values)).
+- **A sum of booleans or narrow integers is as narrow as the number of rows allows**: 100 rows of `bool` are summed in
+  `int8`, 1000 in `int32`, and never beyond the range ([conventions.md](conventions.md#the-derived-dtype)), where pandas
+  answers `int64`. Cast the column before, or the result before computing on with it.
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and
   no `transform`; [`aggregate` with the labels of the groupby](#functions-of-your-own) does what they would.
 - **Not there:** the arguments `numeric_only`, `min_count`, `interpolation` (`g.agg("quantile", q=0.3, method="lower")`)
