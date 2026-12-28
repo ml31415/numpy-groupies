@@ -14,7 +14,7 @@ function is not cached on disk).
 Every kernel takes ``(group_idx, a, <its own arguments>, size=-1, fill_value=<default>,
 skip_negative_idx=False)``; the own arguments are ``ddof``, ``q`` and ``method``, ``dx``, ``k`` and
 ``largest``, or ``reverse`` (which sorts each group descending).  ``size=-1`` detects the group count from the data; the
-``fill_value`` default is nan for inexact results, 0 otherwise, and None asks
+``fill_value`` default is the one of ``aggregate()``, and None asks
 for it; ``sort`` and ``array`` take no fill.  ``array`` hands out a list of the
 arrays of the groups (numba cannot hold an object array), an empty group an
 empty one.  ``topk`` answers a (size, k) matrix of the k

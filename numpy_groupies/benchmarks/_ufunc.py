@@ -65,9 +65,8 @@ def _max(group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any]) -> npt.NDArray
 
 
 def _all_of(group_idx: npt.NDArray[np.integer], truth: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
-    """Whether every value of a group is true; a group without a value is not."""
-    ret = np.zeros(count_groups(group_idx), dtype=bool)
-    ret[group_idx] = True
+    """Whether every value of a group is true, as of a group without a value."""
+    ret = np.ones(count_groups(group_idx), dtype=bool)
     np.logical_and.at(ret, group_idx, truth)
     return ret
 
