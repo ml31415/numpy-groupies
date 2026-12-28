@@ -15,10 +15,13 @@ from numpy_groupies.validation import (
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_RESULT_NAME_TAKEN,
     GROUPBY_TYPE_UNKNOWN,
+    LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
-    NEGATIVE_INDICES,
     OBJECT_COLUMN_NOT_STRINGS,
+    VALUES_NOT_1D,
 )
 
 DATA = {
@@ -134,8 +137,59 @@ def test_groupby_object_keys_with_missing(make_missing, sort):
     assert kept == (["a", "b", missing] if sort else ["b", missing, "a"])
 
 
+# keys are values of ``to_labels``: labeled as it labels them ...
+_KEYS_LABELED = [
+    pytest.param([1.5, float("nan"), 0.5, 1.5], id="floats and nan"),
+    pytest.param(["b", float("nan"), "a", "b"], id="strings and nan"),
+    pytest.param(np.array(["2021", "NaT", "2020", "2021"], dtype="M8[D]"), id="dates"),
+    pytest.param(np.array([3, -1, 3, 10**9], dtype=">i8"), id="big-endian integers"),
+    pytest.param(np.array(["b", None, "a", float("nan")], dtype=object), id="objects"),
+    pytest.param(np.array(["b", None, "a", "b"], dtype=np.dtypes.StringDType(na_object=None)), id="variable strings"),
+]
+# ... or refused as it refuses them
+_KEYS_REFUSED = [
+    pytest.param([1, "1", 2, 3], id="mixed kinds"),
+    pytest.param([2**53 + 1, float("nan"), 1, 2], id="large integer and nan"),
+    pytest.param(np.array([1, "1", 2, 3], dtype=object), id="objects without an order"),
+    pytest.param(np.ma.array([1, 2, 3, 4]), id="masked array"),
+    pytest.param(np.ones((4, 2)), id="two dimensions"),
+    pytest.param([[1], [1, 2], [1], [2]], id="lists of different lengths"),
+    pytest.param([(1, 2), (2, 1), (1, 2), (3, 3)], id="tuples"),
+    pytest.param({1: 2}, id="dict"),
+]
+# the keys as a column of the data and as the keys themselves
+as_column_and_as_keys = pytest.mark.parametrize(
+    "group",
+    [
+        lambda keys, **kwargs: npg.groupby({"k": keys}, "k", **kwargs),
+        lambda keys, **kwargs: npg.groupby({"x": range(4)}, [keys], **kwargs),
+    ],
+    ids=["column", "keys"],
+)
+
+
+@as_column_and_as_keys
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize("keys", _KEYS_LABELED)
+def test_groupby_labels_keys_as_to_labels(group, keys, sort):
+    actual = group(keys, sort=sort).grouping
+    labels, uniques = npg.to_labels(keys, sort=sort, return_uniques=True)
+    # a dropped row is in the group behind the others
+    np.testing.assert_array_equal(actual.group_idx, np.where(labels < 0, len(uniques), labels))
+    np.testing.assert_array_equal(actual.keys[0], uniques)
+
+
+@as_column_and_as_keys
+@pytest.mark.parametrize("keys", _KEYS_REFUSED)
+def test_groupby_refuses_keys_as_to_labels(group, keys):
+    with pytest.raises((TypeError, ValueError, NotImplementedError)) as desired:
+        npg.to_labels(keys, sort=True)
+    with pytest.raises(desired.type, match=re.escape(str(desired.value))):
+        group(keys).size()
+
+
 def test_label_keys_restores_codes():
-    key = KeyColumn("k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], is_missing=lambda c: c < 0)
+    key = KeyColumn("k", np.array([1, -1, 0, 1]), restore=lambda codes: np.array(["x", "y"])[codes], missing=-1)
     grouping = label_keys(read_package_functions(), [key])
     assert grouping.group_idx.tolist() == [1, 2, 0, 1]
     assert grouping.keys[0].tolist() == ["x", "y"]
@@ -167,22 +221,20 @@ def test_groupby_takes_several_integer_keys_without_labeling():
 
 
 @pytest.mark.parametrize(
-    ("keys", "refusal"),
+    "keys",
     [
-        pytest.param([-1, 0, 1], NEGATIVE_INDICES, id="negative"),
-        pytest.param([0, 10**9, 0], LABEL_KEYS_NOT_LABELS, id="far"),
-        pytest.param([0.0, 1.0, 0.0], LABEL_KEYS_NOT_LABELS, id="floats"),
+        pytest.param([-1, 0, 1], id="negative"),
+        pytest.param([0, 10**9, 0], id="far"),
+        pytest.param([0.0, 1.0, 0.0], id="floats"),
         # 1000 rows and the largest label 1999: a span of twice the rows is too wide to be taken as labels
-        pytest.param([0] * 999 + [1999], LABEL_KEYS_NOT_LABELS, id="span of twice the rows"),
+        pytest.param([0] * 999 + [1999], id="span of twice the rows"),
     ],
 )
-def test_groupby_labels_keys_that_are_no_labels(keys, refusal):
+def test_groupby_labels_keys_that_are_no_labels(keys):
     data = {"key": np.array(keys), "i": np.arange(len(keys))}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is not data["key"]
     assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))
-    with pytest.raises(ValueError, match=re.escape(refusal)):
-        npg.groupby(data, "key", label=False).sum()
 
 
 @pytest.mark.parametrize("sort", [True, False])
@@ -246,6 +298,120 @@ def test_groupby_refuses_bad_input():
         npg.groupby(keys, list(keys), label=False).size()
 
 
+# None and the nan are the missing values of ``to_labels``, and one group: its key is the first of them
+_MISSING_IS_ONE_GROUP = [
+    pytest.param(
+        {"k": np.array(["b", None, "a", np.nan], dtype=object), "x": [1, 2, 4, 8]},
+        {"dropna": False},
+        "sum",
+        {"k": ["a", "b", None], "x": [4, 1, 10]},
+        id="missing objects, sorted",
+    ),
+    pytest.param(
+        {"k": np.array(["b", None, "a", np.nan], dtype=object), "x": [1, 2, 4, 8]},
+        {"dropna": False, "sort": False},
+        "sum",
+        {"k": ["b", None, "a"], "x": [1, 10, 4]},
+        id="missing objects, unsorted",
+    ),
+]
+# ``label=False``: every label up to the largest is a group, however far it is beyond the rows
+_KEYS_ARE_LABELS = [
+    pytest.param(
+        {"k": [0, 1024, 0]},
+        {"label": False},
+        "size",
+        {"k": list(range(1025)), "size": [2, *[0] * 1023, 1]},
+        id="label far beyond the rows",
+    ),
+    pytest.param({"k": np.zeros(0, dtype=int)}, {"label": False}, "size", {"k": [], "size": []}, id="no rows"),
+]
+# the rows are counted without a look into a column nobody asked for (lists of different lengths make no array), and a
+# scalar stands for every row
+_OTHER_COLUMNS = [
+    pytest.param(
+        {"k": [0, 1, 1], "tags": [["a"], ["b", "c"], []], "unit": "cm"}, {}, "size", {"k": [0, 1], "size": [1, 2]}, id="lists"
+    ),
+    pytest.param({"k": [0, 1, 1], "x": 5}, {}, "sum", {"k": [0, 1], "x": [5, 10]}, id="sum of a scalar"),
+    pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "mean", {"k": [0, 1], "x": [2.5, 2.5]}, id="mean of a scalar"),
+    pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "count", {"k": [0, 1], "x": [1, 2]}, id="count of a scalar"),
+]
+
+
+@pytest.mark.parametrize(("data", "options", "func", "desired"), [*_MISSING_IS_ONE_GROUP, *_KEYS_ARE_LABELS, *_OTHER_COLUMNS])
+def test_groupby_by_hand(data, options, func, desired):
+    actual = getattr(npg.groupby(data, "k", **options), func)()
+    assert {name: values.tolist() for name, values in actual.items()} == desired
+
+
+TWO_ROWS = {"x": [5, 10], "k": [0, 1]}
+# no accessor answers what another one refuses
+_ACCESSORS = {
+    "size": lambda grouped: grouped.size(),
+    "ngroups": lambda grouped: grouped.ngroups,
+    "grouping": lambda grouped: grouped.grouping,
+    "selection": lambda grouped: grouped["x"],
+    "sum": lambda grouped: grouped.sum(),
+    "agg size": lambda grouped: grouped.agg("size"),
+    "agg named": lambda grouped: grouped.agg(total=("x", "sum")),
+}
+_KEYS_REFUSED_BY_EVERY_ACCESSOR = [
+    pytest.param(TWO_ROWS, by, options, accessor, ValueError, message, id=f"{name}-{accessor_name}")
+    for name, by, options, message in [
+        ("length", np.array([0, 0, 1]), {}, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2)),
+        ("negative label", np.array([0, -1]), {"label": False}, LABEL_KEYS_NOT_LABELS),
+        ("key twice", ["k", "k"], {}, GROUPBY_RESULT_NAME_TAKEN.format(name="k")),
+    ]
+    for accessor_name, accessor in _ACCESSORS.items()
+]
+# every column and every key has one value per row, whether the groupby asks for the column or not
+_OTHER_LENGTHS = [
+    pytest.param(data, by, {}, _ACCESSORS["size"], ValueError, LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows), id=name)
+    for name, data, by, length, n_rows in [
+        ("second key", TWO_ROWS, ["k", [0, 0, 1]], 3, 2),
+        ("column", {"k": [0, 0, 1], "x": np.ones(2)}, "k", 2, 3),
+        ("column of lists", {"k": [0], "x": [["a"], ["b", "c"]]}, "k", 2, 1),
+    ]
+]
+# what is neither a name of the data nor the keys themselves, one per row: the rule the three frames share
+_KEYS_NOT_TAKEN = [
+    *(
+        pytest.param(TWO_ROWS, by, {}, _ACCESSORS["size"], KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(key)), id=name)
+        for name, by, key in [
+            ("name not found", "y", "y"),
+            ("tuple, a name", ("u", "v"), ("u", "v")),
+            ("list of values, several keys", [0, 1], 0),
+            ("callable", len, len),
+        ]
+    ),
+    pytest.param({**TWO_ROWS, "k": 0}, "k", {}, _ACCESSORS["size"], ValueError, VALUES_NOT_1D, id="column of a scalar"),
+    # the rules of ``group_idx`` with label=False
+    pytest.param({"k": [True, False]}, "k", {"label": False}, _ACCESSORS["size"], ValueError, LABEL_KEYS_NOT_LABELS, id="flags"),
+    pytest.param({"k": ["a", "b"]}, "k", {"label": False}, _ACCESSORS["size"], ValueError, LABEL_KEYS_NOT_LABELS, id="strings"),
+]
+# the keys are columns of the result: a name taken is refused before a column is computed
+_NAMES_TAKEN = [
+    pytest.param(data, by, {}, aggregate, ValueError, GROUPBY_RESULT_NAME_TAKEN.format(name=taken), id=name)
+    for name, data, by, aggregate, taken in [
+        ("key named size", {"size": [7, 3]}, "size", _ACCESSORS["size"], "size"),
+        ("unnamed key", {"key_1": [7, 3]}, ["key_1", np.ones(2)], _ACCESSORS["size"], "key_1"),
+        ("named as the key", TWO_ROWS, "k", lambda grouped: grouped.agg(k=("x", "sum")), "k"),
+        ("key by column", TWO_ROWS, "k", lambda grouped: grouped.agg({"k": "count"}), "k"),
+        ("key selected", TWO_ROWS, "k", lambda grouped: grouped["k"].sum(), "k"),
+        ("no sum of sets", {**TWO_ROWS, "x": {5}}, "k", lambda grouped: grouped.agg(k=("x", "sum")), "k"),
+    ]
+]
+
+
+@pytest.mark.parametrize(
+    ("data", "by", "options", "aggregate", "error", "message"),
+    [*_KEYS_REFUSED_BY_EVERY_ACCESSOR, *_OTHER_LENGTHS, *_KEYS_NOT_TAKEN, *_NAMES_TAKEN],
+)
+def test_groupby_refuses(data, by, options, aggregate, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        aggregate(npg.groupby(data, by, **options))
+
+
 def test_groupby_refuses_na_of_pandas_in_mapping():
     """The NA of pandas is no missing string of a mapping, and refused by its type."""
     pd = pytest.importorskip("pandas")
@@ -267,12 +433,6 @@ def test_package_does_not_import_pandas():
         assert 'pandas' not in sys.modules
         """)
     subprocess.run([sys.executable, "-c", code], check=True)
-
-
-def test_groupby_refuses_unknown_column():
-    """A name that is no column of the mapping is told as one, like the frames tell it."""
-    with pytest.raises(KeyError, match="'y'"):
-        npg.groupby({"x": np.array([1, 2])}, "y").sum()
 
 
 def test_groupby_size_column_of_caller_is_no_row_count():

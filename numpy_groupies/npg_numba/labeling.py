@@ -31,8 +31,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.inputs import cast_into_native_order
-from numpy_groupies.labeling import MISSING_VALUES
+from numpy_groupies.labeling import MISSING_VALUES, read_labeled_values
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, rows_equal
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
@@ -53,7 +52,6 @@ from numpy_groupies.validation import (
     TO_LABELS_REFUSED,
     TO_LABELS_RETURN_UNIQUES_NOT_CONSTANT,
     TO_LABELS_VALUES_NOT_1D,
-    VALUES_NOT_1D,
     OutOfRangeError,
 )
 
@@ -137,9 +135,7 @@ def to_labels(
     # the dtype asked for before the values, as in aggregate(); the values in native byte order, which numba
     # compiles
     labels_dtype = label_dtype(dtype)
-    arr = cast_into_native_order(np.asanyarray(values))
-    if arr.ndim != 1:
-        raise ValueError(VALUES_NOT_1D)
+    arr = read_labeled_values(values)
     check_label_room(arr.shape[0], labels_dtype)
     kind = arr.dtype.kind
     width = arr.dtype.itemsize

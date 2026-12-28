@@ -14,7 +14,7 @@ numpy arrays, which know the one missing value.  ``skipna`` decides about both.
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -28,15 +28,18 @@ from numpy_groupies.grouping import (
     Grouping,
     GroupingFunctions,
     KeyColumn,
-    is_code_missing,
     read_package_functions,
+    read_positional_keys,
 )
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
+from numpy_groupies.labeling import find_missing_labeled
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER, GROUPBY_POLARS_UNIT_NOT_HELD
 
 __all__ = ["PolarsFrame", "groupby"]
 
 # the name of the answer of a series without a name
 _UNNAMED_VALUES = "value"
+# the dates and durations of numpy that polars has a dtype for (it reads the steps of ``M8[10us]`` as microseconds)
+_HELD_TIMES = frozenset(map(np.dtype, ("M8[D]", "M8[ms]", "M8[us]", "M8[ns]", "m8[ms]", "m8[us]", "m8[ns]")))
 
 
 def _is_plain_number(column: pl.Series) -> bool:
@@ -65,7 +68,14 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
         positions = pl.Series(uniques, dtype=pl.Int64)
         return categories.gather(pl.when(positions >= 0).then(positions).otherwise(None))
 
-    return KeyColumn(name, codes, restore=restore, is_missing=is_code_missing)
+    return KeyColumn(name, codes, restore=restore, missing=-1)
+
+
+def _restore_objects(uniques: npt.NDArray[Any]) -> npt.NDArray[np.object_]:
+    """The keys among objects as polars reads them: a missing one, a nan among strings as well, is its null."""
+    keys = uniques.astype(object)
+    keys[find_missing_labeled(uniques)] = None
+    return keys
 
 
 class PolarsFrame(Frame["pl.DataFrame"]):
@@ -85,6 +95,15 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return [SERIES_COLUMN]
         return list(self._data.columns)
 
+    def _get_result_name(self, name: Hashable) -> str:
+        """The name a column has in the answer: the values of a ``Series`` have the one of the ``Series``."""
+        if name == SERIES_COLUMN and isinstance(self._data, pl.Series):
+            return self._data.name or _UNNAMED_VALUES
+        return str(name)
+
+    def count_rows(self) -> int:
+        return len(self._data)
+
     def has_column(self, name: Any) -> bool:
         return isinstance(name, str) and name in self.list_columns()
 
@@ -97,10 +116,10 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
             return _compose_key(by.name or None, by)
-        keys = np.asarray(by)
-        if keys.ndim != 1 or len(keys) != len(self._data):
-            raise KeyError(by)
-        return KeyColumn(None, keys)
+        keys = read_positional_keys(by)
+        if keys.dtype.kind in "mM" and keys.dtype not in _HELD_TIMES:
+            raise NotImplementedError(GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=keys.dtype, kind=keys.dtype.kind))
+        return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
     def get_values(self, name: Hashable) -> npt.NDArray[Any]:
         column = self._get_column(name)
@@ -112,18 +131,15 @@ class PolarsFrame(Frame["pl.DataFrame"]):
     def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
         return np.asarray(self._get_column(name).is_null().to_numpy(), dtype=bool)
 
+    def compose_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable]) -> list[Hashable]:
+        return super().compose_result_names(key_names, map(self._get_result_name, column_names))
+
     def build_result(
-        self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
+        self, grouping: Grouping, names: list[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
-        series: list[pl.Series] = []
-        for position, (name, key) in enumerate(zip(grouping.names, grouping.keys)):
-            series.append(pl.Series(f"key_{position}" if name is None else str(name), key))
-        for name, values in columns.items():
-            if name == SERIES_COLUMN:
-                name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
-            # polars reads a masked answer (strings with missing ones) with a null where it is masked
-            series.append(pl.Series(str(name), values))
-        return pl.DataFrame(series)
+        # polars reads a masked answer (strings with missing ones) with a null where it is masked
+        values = [*grouping.keys, *columns]
+        return pl.DataFrame([pl.Series(str(name), column) for name, column in zip(names, values)])
 
 
 def groupby(

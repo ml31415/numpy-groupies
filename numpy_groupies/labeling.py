@@ -1,6 +1,6 @@
-"""What the labeling of the implementations and the groupby over named columns share: the values that are in no
-group, the span of labels few enough to be taken as they are, and the ids of the combinations of several columns of
-labels.
+"""What the labeling of the implementations and the groupby over named columns share: the reading of the values (the
+keys of a groupby are values of ``to_labels``), the values that are in no group, the span of labels few enough to be
+taken as they are, and the ids of the combinations of several columns of labels.
 
 The values in no group are the ones the caller names (``missing=``), by default ``MISSING_VALUES``: the missing
 values numpy and python have.  ``None`` stands for ``None`` and the NA of pandas, a nan for every nan (a complex
@@ -21,7 +21,14 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.validation import COMBINED_LABELS_TOO_MANY, OutOfRangeError
+from numpy_groupies.validation import (
+    COMBINED_LABELS_TOO_MANY,
+    VALUES_CONVERTED,
+    VALUES_MASKED,
+    VALUES_NOT_1D,
+    VALUES_OF_COLUMN_CONVERTED,
+    OutOfRangeError,
+)
 
 __all__ = [
     "MISSING_VALUES",
@@ -32,6 +39,7 @@ __all__ = [
     "find_missing_objects",
     "is_direct_span",
     "is_missing_object",
+    "read_labeled_values",
     "resolve_missing_values",
 ]
 
@@ -82,6 +90,10 @@ class MissingValues(NamedTuple):
         return not (self.has_none or self.has_nan or self.has_nat or self.others)
 
 
+# ``MISSING_VALUES`` as they are found, which most calls name
+_DEFAULT_MISSING = MissingValues(has_none=True, has_nan=True, has_nat=True, others=())
+
+
 def _is_number(value: object) -> bool:
     """Whether the value is a number or a flag; numpy's durations are integers to python, and no number here."""
     return isinstance(value, (numbers.Number, np.bool_)) and not isinstance(value, (np.datetime64, np.timedelta64))
@@ -101,6 +113,8 @@ def resolve_missing_values(missing: Any) -> MissingValues:
     """The values in no group of a ``missing=``: a scalar (``None``, a string or bytes among them), or any other
     iterable of them (a list, a tuple, a set, an array, a pandas column); an empty one names none.  Each value as
     numpy compares it (``_as_numpy_value``)."""
+    if missing is MISSING_VALUES:
+        return _DEFAULT_MISSING
     values: tuple[Any, ...]
     if isinstance(missing, np.ndarray):
         # (the scalars of numpy, not ``tolist``, which turns a NaT into None)
@@ -154,7 +168,7 @@ def _can_occur(value: object, kind: str) -> bool:
 def can_be_missing(kind: str, missing: MissingValues) -> bool:
     """Whether a value of ``missing`` can occur in a column of the dtype kind: the dtype alone tells, the values
     are not looked at."""
-    if kind == "O":
+    if kind in "TO":
         return not missing.is_empty
     return (
         (missing.has_nan and kind in "fc")
@@ -169,13 +183,13 @@ def find_missing_labeled(
     """The mask of the values that are in no group among values that are labeled (the distinct values of
     ``to_labels``, the keys of a groupby), None where none of ``missing`` (``MISSING_VALUES`` by default) can
     occur in their dtype (``can_be_missing``)."""
-    if missing is None:
-        missing = resolve_missing_values(MISSING_VALUES)
+    missing = _DEFAULT_MISSING if missing is None else missing
     kind = values.dtype.kind
     if not can_be_missing(kind, missing):
         return None
-    if kind == "O":
-        return _find_missing_labeled_objects(values, missing)
+    if kind in "TO":
+        # (the missing value of a ``StringDType`` is an object, its ``na_object``)
+        return _find_missing_labeled_objects(values.astype(object, copy=False), missing)
     found: list[npt.NDArray[np.bool_]] = []
     if missing.has_nan and kind in "fc":
         found.append(np.asarray(np.isnan(values), dtype=bool))
@@ -250,3 +264,147 @@ def find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool
     except TypeError:
         # a value whose comparison answers no flag (the NA of pandas): one by one
         return np.fromiter((is_missing_object(value) for value in values), dtype=bool, count=len(values))
+
+
+def read_labeled_values(values: Any) -> npt.NDArray[Any]:
+    """The values ``to_labels`` labels, and so the keys of a groupby, as an array of one dimension in native byte
+    order.  Values numpy reads as other ones are refused: the ones of a masked array (``NotImplementedError``), of a
+    list (``_read_items``) and of a column of another library (``_check_column_held``)."""
+    # (an array of numpy itself has nothing to convert)
+    arr: npt.NDArray[Any] = values if type(values) is np.ndarray else _read_converted(values)
+    if arr.ndim != 1:
+        raise ValueError(VALUES_NOT_1D)
+    if not arr.dtype.isnative:
+        arr = arr.astype(arr.dtype.newbyteorder("="))
+    return arr
+
+
+def _read_converted(values: Any) -> npt.NDArray[Any]:
+    """The array numpy makes of values that are none, checked to hold them where it has one dimension."""
+    if isinstance(values, np.ma.MaskedArray):
+        raise NotImplementedError(VALUES_MASKED)
+    dtype = getattr(values, "dtype", None)
+    if isinstance(dtype, np.dtype):
+        return np.asanyarray(values)
+    if str(dtype) == "String":
+        # polars alone hands its strings over in a fixed width, unless one is missing
+        items = np.asanyarray(values, dtype=object)
+        return _compose_text(items) if _is_text_held(items, "U") else items
+    if isinstance(values, (list, tuple)) and values:
+        if isinstance(values[0], str) and _is_text_held(values, "U"):
+            return _compose_text(values)
+        if type(values[0]) in (np.datetime64, np.timedelta64) and len(set(map(type, values))) == 1:
+            return _read_dates(values)
+    try:
+        arr: npt.NDArray[Any] = np.asanyarray(values)
+    except ValueError as error:
+        if dtype is not None:
+            raise
+        # lists of different lengths
+        raise ValueError(VALUES_NOT_1D) from error
+    except OverflowError as error:
+        # an integer beside a duration, out of the range of its unit
+        raise TypeError(VALUES_CONVERTED) from error
+    if arr.ndim != 1:
+        return arr
+    if dtype is None:
+        return _read_items(values, arr)
+    _check_column_held(values, arr)
+    return arr
+
+
+def _compose_text(strings: Sequence[str] | npt.NDArray[np.object_]) -> npt.NDArray[np.str_]:
+    """The strings in the width of the longest of them, found faster than numpy finds it."""
+    return np.array(strings, dtype=f"U{max(map(len, strings), default=1)}")
+
+
+def _read_dates(dates: Sequence[Any]) -> npt.NDArray[Any]:
+    """The dates or the durations of numpy in a list, in the finest unit among them, whatever their order.  A date out
+    of the range of that unit, which numpy wraps around without a word (a duration in some of its versions), is refused
+    with a ``TypeError``."""
+    # the ticks of every item in its own unit: an item of another unit has other ticks, but for 0 and NaT, which are the
+    # same in every unit, and for the -1 of a finer unit, which is rounded to the one of a coarser
+    ticks = np.frombuffer(b"".join(dates), dtype=np.int64)
+    dtype = dates[0].dtype
+    if np.datetime_data(dtype)[0] != "generic":
+        # all in the unit of the first one, faster than numpy finds the unit
+        try:
+            arr = np.fromiter(dates, dtype=dtype, count=len(dates))
+            if np.array_equal(arr.view(np.int64), ticks):
+                # the ticks that do not tell their unit: numpy finds the one of these items
+                rows = np.flatnonzero((ticks == 0) | (ticks == -1) | np.isnat(arr))
+                if np.asanyarray([dates[0], *(dates[row] for row in rows.tolist())]).dtype == dtype:
+                    return arr
+        except (OverflowError, TypeError):
+            pass
+    try:
+        arr = np.asanyarray(dates)
+        # (years beside days stay objects)
+        is_converted = np.zeros(len(dates), dtype=bool) if arr.dtype.kind == "O" else arr.view(np.int64) != ticks
+        while is_converted.any():
+            # one unit after the other: back in it, a date that was wrapped around is another
+            dtype = dates[int(is_converted.argmax())].dtype
+            is_of_unit = is_converted & (np.fromiter(dates, dtype=dtype, count=len(dates)).view(np.int64) == ticks)
+            if np.any(arr.astype(dtype).view(np.int64)[is_of_unit] != ticks[is_of_unit]):
+                raise TypeError(VALUES_CONVERTED)
+            is_converted &= ~is_of_unit
+    except OverflowError as error:
+        raise TypeError(VALUES_CONVERTED) from error
+    return arr
+
+
+def _check_column_held(column: Any, arr: npt.NDArray[Any]) -> None:
+    """Refuse a column of another library that numpy reads as ``arr`` with other values: integers with a missing one,
+    which become floats (2**53 and 2**53 + 1 one value), and times of day, of nanoseconds in polars and of
+    microseconds in python.  The first item that is not missing tells, whatever the library calls its dtype."""
+    if arr.dtype.kind not in "Of":
+        return
+    items = column if arr.dtype.kind == "f" else arr
+    first = next((item for item in items if not _is_missing_labeled_object(item, _DEFAULT_MISSING)), None)
+    # (a dtype of integers is refused as well where its library hands over objects, as pandas before 2.2 did)
+    is_of_integers = arr.dtype.kind == "f" or getattr(column.dtype, "kind", None) in ("i", "u")
+    if isinstance(first, datetime.time) or (is_of_integers and isinstance(first, numbers.Integral)):
+        raise NotImplementedError(VALUES_OF_COLUMN_CONVERTED.format(dtype=column.dtype))
+
+
+def _read_items(values: Any, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """The items of a list numpy read as ``arr``: that array where it holds them, the items as objects where they are
+    strings and it does not (a nan among them, a null character at an end, a member of an enum), else refused with a
+    ``TypeError``: ``1`` read as ``"1"`` or as a duration, a duration as a date, an integer beyond 2**53 as a float."""
+    kind = arr.dtype.kind
+    if kind in "mM":
+        # (an array of pyarrow has dates or durations alone)
+        if not isinstance(values, Sequence):
+            return arr
+        if any(getattr(getattr(item, "dtype", None), "kind", None) != kind for item in values):
+            raise TypeError(VALUES_CONVERTED)
+        # dates alone, but not a list of numpy's scalars: a deque, or arrays without a dimension among them
+        return _read_dates(list(values))
+    # what costs little tells that the items are held, for all but few lists
+    if kind in "SU":
+        is_held = _is_text_held(values, kind)
+    else:
+        is_held = kind not in "fc" or bool(np.fmax.reduce(np.abs(arr), initial=0) < 2.0**53)
+    if is_held:
+        return arr
+    items = np.fromiter(values, dtype=object, count=len(arr))
+    is_present = ~_find_missing_labeled_objects(items, _DEFAULT_MISSING)
+    present = items[is_present]
+    if kind in "SU" and all(isinstance(item, bytes if kind == "S" else str) for item in present):
+        return items
+    if kind in "SU" or bool(np.any(arr[is_present].astype(object) != present)):
+        raise TypeError(VALUES_CONVERTED)
+    return arr
+
+
+def _is_text_held(values: Any, kind: str) -> bool:
+    """Whether a fixed-width array of strings (the kind ``U``) or bytes (``S``) holds the values: they are all of that
+    type, none is written in another way than its value (a member of an ``enum``), and none has a null character, which
+    such an array drops at an end."""
+    try:
+        if kind == "S":
+            return b"\0" not in b"".join(values)
+        is_as_written = {item_type.__str__ for item_type in set(map(type, values))} <= {str.__str__, np.str_.__str__}
+        return is_as_written and "\0" not in "".join(values)
+    except TypeError:
+        return False

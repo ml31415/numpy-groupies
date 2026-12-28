@@ -613,6 +613,13 @@ and the objects — the strings of a pandas column, most of all. The objects are
 equality, as a `dict` tells them apart, so they have to be hashable but need not compare (a `None` among strings is
 fine); only `sort=True` asks them to compare, and the values in no group are out before the sort.
 
+A list and a column of pandas or polars are labeled as the values they hold. Strings NumPy would read as other ones (a
+nan among them, a null character at the end, the members of a string `Enum`) are labeled as objects. Other values NumPy
+would change are refused. With a `TypeError`: a list of mixed kinds (`[1, "1"]`, a duration beside a date or a number),
+of an integer beyond 2**53 beside a nan, or of a date out of the range of the unit; an array of dtype `object` takes
+them. With a `NotImplementedError`: a masked array, a column of integers with a missing value and one of times of day;
+fill or convert it. `sort=True` orders a categorical column by its values, not by its categories.
+
 The Numba implementation labels the values with a hash table instead of a sort, which is faster where the values repeat;
 `npg_numba.to_labels` is that function, `npg_numpy.to_labels` the sorting one, and their labels are the same. Jitted
 code can call `npg_numba.to_labels` (and `npg_numba.factorize`) as well, for every dtype Numba has a type for; it takes

@@ -10,7 +10,13 @@ import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
+from numpy_groupies.validation import (
+    GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_POLARS_NOT_EAGER,
+    GROUPBY_POLARS_UNIT_NOT_HELD,
+    GROUPBY_RESULT_NAME_TAKEN,
+    LABEL_KEYS_LENGTHS,
+)
 
 pl = pytest.importorskip("polars")
 pl_testing = pytest.importorskip("polars.testing")
@@ -175,9 +181,80 @@ def test_series_groupby(frame):
     assert unnamed["value"].to_list() == [2.0, 4.0]
 
 
-def test_groupby_refuses_lazy_frame(frame):
-    with pytest.raises(TypeError, match=re.escape(GROUPBY_POLARS_NOT_EAGER.format(type_name="LazyFrame"))):
-        npg.groupby(frame.lazy(), "num")
+ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
+
+
+@pytest.mark.parametrize(
+    ("data", "by", "options", "func", "desired"),
+    [
+        # a Series is the keys, whatever its name is, and the row count is named size
+        pytest.param(ORDERS[["x"]], ORDERS["k"] > 0, {}, "sum", {"k": [False, True], "x": [5, 10]}, id="named as a column"),
+        pytest.param(ORDERS, ORDERS["k"] > 0, {}, "size", {"k": [False, True], "size": [1, 1]}, id="size of a DataFrame"),
+        pytest.param(ORDERS["x"], ORDERS["k"], {}, "size", {"k": [0, 1], "size": [1, 1]}, id="size of a Series"),
+        # a nan among the strings of a list is a null
+        pytest.param(
+            ORDERS["x"],
+            [["b", float("nan")]],
+            {"dropna": False},
+            "sum",
+            {"key_0": ["b", None], "x": [5, 10]},
+            id="strings and nan",
+        ),
+    ],
+)
+def test_groupby_key_by_hand(data, by, options, func, desired):
+    assert getattr(npg.groupby(data, by, **options), func)().to_dict(as_series=False) == desired
+
+
+# a frame that is not collected
+_FRAME_REFUSED = [
+    pytest.param(ORDERS.lazy(), "k", "sum", TypeError, GROUPBY_POLARS_NOT_EAGER.format(type_name="LazyFrame"), id="LazyFrame")
+]
+# a tuple, which polars reads as several names and pandas as one
+_KEYS_REFUSED = [
+    pytest.param(
+        ORDERS, pl.Series("c", [0, 0, 1]), "size", ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="length"
+    ),
+    pytest.param(ORDERS, ("x", "k"), "size", KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=("x", "k")), id="tuple"),
+]
+# two columns of one name in the result, as polars refuses them
+_NAMES_TAKEN = [
+    pytest.param(
+        ORDERS.rename({"k": "size"}),
+        "size",
+        "size",
+        ValueError,
+        GROUPBY_RESULT_NAME_TAKEN.format(name="size"),
+        id="key named size",
+    ),
+    pytest.param(
+        ORDERS, ORDERS["k"] > 0, "sum", ValueError, GROUPBY_RESULT_NAME_TAKEN.format(name="k"), id="key named as a value"
+    ),
+]
+# units polars has no dtype for, or reads as another one: refused before the rows are counted
+_UNITS_NOT_HELD = [
+    pytest.param(
+        ORDERS,
+        np.array([1, 2], dtype=dtype),
+        "size",
+        NotImplementedError,
+        GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=dtype, kind=kind),
+        id=name,
+    )
+    for name, dtype, kind in [
+        ("seconds", "datetime64[s]", "M"),
+        ("tens of us", "datetime64[10us]", "M"),
+        ("durations of days", "timedelta64[D]", "m"),
+    ]
+]
+
+
+@pytest.mark.parametrize(
+    ("data", "by", "func", "error", "message"), [*_FRAME_REFUSED, *_KEYS_REFUSED, *_NAMES_TAKEN, *_UNITS_NOT_HELD]
+)
+def test_groupby_refuses(data, by, func, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        getattr(npg.groupby(data, by), func)()
 
 
 def test_package_does_not_import_polars():

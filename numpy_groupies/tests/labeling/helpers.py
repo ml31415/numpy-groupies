@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 import numpy.typing as npt
+from numpy.dtypes import StringDType
 
 from numpy_groupies.npg_numba import mt
 
@@ -42,6 +43,8 @@ SMALL_COLUMN_NAMES = (
     "bytes",
     "objects",
     "objects with missing",
+    "variable strings with nan",
+    "variable strings with None",
     "strided",
     "big-endian float64",
     "big-endian unicode",
@@ -80,6 +83,9 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
         "objects with missing": np.array(
             ["b", None, "a", np.nan, "b", None, float("nan"), np.datetime64("NaT", "s"), "a", np.nan], dtype=object
         ),
+        # numpy's strings of a variable width, their missing value a nan or None
+        "variable strings with nan": np.array(["b", np.nan, "a", np.nan, "b"], dtype=StringDType(na_object=np.nan)),
+        "variable strings with None": np.array(["b", None, "a", None, "b"], dtype=StringDType(na_object=None)),
         "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
         # labeled as the native column, the uniques native with it
         "big-endian float64": np.round(rng.standard_normal(_ROWS), 1).astype(">f8"),
@@ -98,6 +104,8 @@ NO_NUMBA_TYPE = frozenset(
         "longdouble",
         "objects",
         "objects with missing",
+        "variable strings with nan",
+        "variable strings with None",
         "empty objects",
         "big-endian float64",
         "big-endian unicode",
@@ -106,11 +114,20 @@ NO_NUMBA_TYPE = frozenset(
 
 # the columns with a value of ``MISSING_VALUES`` among them: its label -1 does not fit into an unsigned dtype
 WITH_MISSING = frozenset(
-    {"float64", "float zeros and nans", "complex128", "datetime64[D]", "timedelta64", "objects with missing"}
+    {
+        "float64",
+        "float zeros and nans",
+        "complex128",
+        "datetime64[D]",
+        "timedelta64",
+        "objects with missing",
+        "variable strings with nan",
+        "variable strings with None",
+    }
 )
 
 # the columns whose missing values do not compare with the other values: no sort unless the default takes them out
-UNSORTABLE_MISSING = frozenset({"objects with missing"})
+UNSORTABLE_MISSING = frozenset({"objects with missing", "variable strings with nan", "variable strings with None"})
 
 # the values in no group a labeling is asked with, by name: the ``missing=`` of ``to_labels``, which the
 # reference takes as a sequence; the default of each where it is "default"

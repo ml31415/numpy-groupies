@@ -319,9 +319,10 @@ if npg_numpy is not None:
     # the caller has imported one already, its objects get the ``npg`` accessor
     # now; otherwise with the first of its objects grouped, or by the import of
     # ``numpy_groupies.pandas_flavor`` or ``numpy_groupies.polars_flavor``
-    if "pandas" in sys.modules:
+    # (an entry of None blocks the import of a package)
+    if sys.modules.get("pandas") is not None:
         from numpy_groupies import pandas_flavor
-    if "polars" in sys.modules:
+    if sys.modules.get("polars") is not None:
         from numpy_groupies import polars_flavor
 
 if TYPE_CHECKING:

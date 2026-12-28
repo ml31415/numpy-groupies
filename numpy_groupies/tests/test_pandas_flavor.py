@@ -1,10 +1,21 @@
 """The groupby of the package on pandas objects, held against the groupby of pandas."""
 
+import re
+
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
+from numpy_groupies.validation import (
+    GROUPBY_COLUMNS_NESTED,
+    GROUPBY_KEY_NAME_AMBIGUOUS,
+    GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_SERIES_KEY_NOT_UNIQUE,
+    LABEL_KEYS_LENGTHS,
+    LABEL_KEYS_NOT_LABELS,
+    VALUES_NOT_ORDERED,
+)
 
 pd = pytest.importorskip("pandas")
 import numpy_groupies.pandas_flavor
@@ -143,6 +154,196 @@ def test_series_groupby(frame):
 def test_groupby_keys_as_array(frame):
     keys = frame["num"].to_numpy() % 2
     assert_same_groupby_result(frame.npg.groupby(keys)["i"].sum(), frame.groupby(keys)["i"].sum())
+
+
+# four orders with their channel, the two small ones, and the orders ranked by their amount
+AMOUNT = pd.Series([5, 10, 90, 80], index=list("ABCD"), name="amount")
+CHANNEL = pd.Series(["web", "web", "store", "store"], index=AMOUNT.index)
+SMALL = AMOUNT[AMOUNT < 20]
+RANKED = AMOUNT.sort_values(ascending=False)
+ORDERS = pd.DataFrame({"amount": AMOUNT, "day": [1, 2, 1, 2]}).rename_axis("order")
+# two tickers of two days, and a key by ticker
+PRICES = pd.DataFrame(
+    {"price": [1, 2, 4, 8]}, index=pd.MultiIndex.from_product([["mon", "tue"], ["AAPL", "XOM"]], names=["day", "ticker"])
+)
+SECTOR = pd.Series(["tech", "oil"], index=pd.Index(["AAPL", "XOM"], name="ticker"))
+BY_CHANNEL_AND_DAY = pd.MultiIndex.from_arrays([["web", None, "store", "web"], [2, 2, 1, 2]], names=["channel", "day"])
+
+
+@pytest.mark.parametrize(
+    ("data", "by", "options", "func", "desired"),
+    [
+        pytest.param(SMALL, CHANNEL, {}, "size", {"web": 2}, id="size of the small orders"),
+        pytest.param(SMALL, CHANNEL, {}, "sum", {"web": 15}, id="sum of the small orders"),
+        pytest.param(RANKED, CHANNEL, {}, "sum", {"store": 170, "web": 15}, id="sum of the ranked orders"),
+        # (the groupby of pandas takes the 1 for a position and fails)
+        pytest.param(SMALL.rename_axis(1), 1, {}, "sum", {"A": 5, "B": 10}, id="level named by an int"),
+        # (pandas makes floats of the integers, the two of them one key)
+        pytest.param(
+            AMOUNT,
+            pd.Series([2**53, 2**53 + 1], index=["B", "A"]),
+            {},
+            "sum",
+            {2**53: 10, 2**53 + 1: 5},
+            id="large ints, fewer rows",
+        ),
+        # named by its name a column is no value; handed as a Series it is one, where pandas drops it
+        pytest.param(ORDERS[["day"]], ORDERS["day"], {}, "sum", {"day": {1: 2, 2: 4}}, id="column as a Series"),
+        # keys without an order
+        pytest.param(
+            SMALL,
+            pd.Series([(2, "B"), (2, None)], index=SMALL.index),
+            {"sort": False},
+            "sum",
+            {(2, "B"): 5, (2, None): 10},
+            id="tuples with a missing item",
+        ),
+        # every label up to the largest is a group
+        pytest.param(SMALL, pd.array([2, 0], dtype="Int64"), {"label": False}, "sum", {0: 10, 1: 0, 2: 5}, id="Int64 as labels"),
+    ],
+)
+def test_groupby_key_by_hand(data, by, options, func, desired):
+    assert getattr(npg.groupby(data, by, **options), func)().to_dict() == desired
+
+
+# a Series is read by its index: the rows of a label it lacks have a missing key
+_SERIES_KEYS = [
+    pytest.param(RANKED, CHANNEL[["D", "A"]], id="fewer rows in another order"),
+    pytest.param(ORDERS, CHANNEL[["D", "A"]].astype("category"), id="categorical"),
+    pytest.param(RANKED, CHANNEL[["D", "B", "A"]].astype(object), id="objects"),
+    pytest.param(
+        AMOUNT.set_axis(pd.date_range("2024", periods=4)),
+        pd.Series([2, 1, 2], index=pd.to_datetime(["2024-01-04", "2024-01-01", "2024-01-02"])),
+        id="by dates",
+    ),
+    pytest.param(AMOUNT.set_axis(list("AABC")), pd.Series([1, 0, 1, 0], index=list("AABC")), id="equal duplicate labels"),
+    pytest.param(ORDERS, pd.Series([2, 1], index=list("DA"), name="week"), id="ints, fewer rows"),
+    # no row of the data has a key (``object`` is the dtype of a Series without a row)
+    pytest.param(ORDERS, pd.Series([], dtype=object), id="no key"),
+    pytest.param(AMOUNT, pd.Series([], dtype=object), id="no key of a Series"),
+    pytest.param(ORDERS, [pd.Series([], dtype=object), "day"], id="no key, and a second key"),
+    # an index named like a level of the MultiIndex of the data is joined with that level
+    pytest.param(PRICES, SECTOR, id="level of a DataFrame"),
+    pytest.param(PRICES["price"], [SECTOR[["XOM"]], "day"], id="level of a Series, fewer rows, and a second key"),
+]
+# a Series is the keys, whatever its name is: one computed from a column has the name of the column, which stays a value
+_KEYS_NAMED_AS_A_COLUMN = [
+    pytest.param(ORDERS, ORDERS["day"] > 1, id="comparison"),
+    pytest.param(ORDERS, CHANNEL.rename("day").str.upper(), id="strings"),
+    pytest.param(
+        ORDERS,
+        pd.Series(pd.date_range("2024-12-31", periods=4), index=ORDERS.index, name="day").dt.year,
+        id="year",
+    ),
+    pytest.param(AMOUNT, AMOUNT > 20, id="values themselves"),
+    pytest.param(ORDERS, ["day", ORDERS["day"] > 1], id="two keys of a name"),
+]
+# an Index and an array of pandas are read by position, a MultiIndex as one key of its tuples
+_POSITIONAL_KEYS = [
+    pytest.param(RANKED, pd.Index(["v", None, "u", "v"], name="place"), id="Index"),
+    pytest.param(RANKED, pd.Categorical(["v", "u", None, "v"], categories=["v", "u"]), id="Categorical"),
+    pytest.param(RANKED, BY_CHANNEL_AND_DAY[[0, 2, 3, 0]], id="MultiIndex"),
+]
+# a name is the one of a column or of a level of the index
+_LEVELS = [
+    pytest.param(ORDERS, ["day", "order"], id="column and level"),
+    pytest.param(AMOUNT.set_axis(BY_CHANNEL_AND_DAY), ["day", "channel"], id="levels of a MultiIndex"),
+]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({}, id="defaults"),
+        pytest.param({"sort": False}, id="unsorted"),
+        pytest.param({"dropna": False}, id="missing kept"),
+    ],
+)
+@pytest.mark.parametrize(("data", "by"), [*_SERIES_KEYS, *_KEYS_NAMED_AS_A_COLUMN, *_POSITIONAL_KEYS, *_LEVELS])
+def test_groupby_key_forms_match_pandas(data, by, options):
+    actual = npg.groupby(data, by, **options).first()
+    desired = data.groupby(by, observed=True, **options).first()
+    assert_same_groupby_result(actual, desired)
+
+
+# pandas refuses them as well
+_KEYS_PANDAS_REFUSES = [
+    pytest.param(SMALL, CHANNEL.set_axis(list("AABC")), {}, ValueError, GROUPBY_SERIES_KEY_NOT_UNIQUE, id="duplicate labels"),
+    pytest.param(
+        PRICES,
+        SECTOR.set_axis(pd.Index(["XOM", "XOM"], name="ticker")),
+        {},
+        ValueError,
+        GROUPBY_SERIES_KEY_NOT_UNIQUE,
+        id="duplicate labels of a level",
+    ),
+    pytest.param(SMALL, pd.Index([1, 2, 3]), {}, ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="Index of 3"),
+    pytest.param(
+        ORDERS.rename_axis("day"), "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="column and level"
+    ),
+    pytest.param(
+        ORDERS[["day", "day"]], "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
+    ),
+    pytest.param(ORDERS, "nope", {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("nope")), id="name not found"),
+]
+DATED = pd.DataFrame([[1, 5], [2, 6]], columns=pd.date_range("2024-01-01", periods=2))
+# refused here whatever pandas does: two levels of one name (pandas takes the first), what pandas applies to the
+# index, a column by a part of its label, a column without a name, objects without an order (pandas has one)
+_KEYS_REFUSED_HERE = [
+    pytest.param(
+        AMOUNT.set_axis(BY_CHANNEL_AND_DAY.set_names(["day", "day"])),
+        "day",
+        {},
+        ValueError,
+        GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"),
+        id="two levels of a name",
+    ),
+    pytest.param(
+        pd.concat({"a": ORDERS}, axis=1), ("a", "day"), {}, NotImplementedError, GROUPBY_COLUMNS_NESTED, id="MultiIndex columns"
+    ),
+    pytest.param(
+        DATED, "2024-01-01", {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("2024-01-01")), id="date by its string"
+    ),
+    pytest.param(DATED.set_axis([None, "x"], axis=1), [None], {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=None), id="no name"),
+    pytest.param(
+        SMALL,
+        pd.Series([1, "1"], index=SMALL.index, dtype=object),
+        {},
+        TypeError,
+        VALUES_NOT_ORDERED.partition("{")[0],
+        id="mixed",
+    ),
+    pytest.param(
+        SMALL, BY_CHANNEL_AND_DAY[:2], {}, TypeError, VALUES_NOT_ORDERED.partition("{")[0], id="MultiIndex with a missing part"
+    ),
+    pytest.param(SMALL, str.lower, {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(str.lower)), id="callable"),
+]
+# label=False takes integers from zero on, whatever the dtype of the other keys
+_KEYS_NO_LABELS = [
+    pytest.param(SMALL, pd.array(keys, dtype=dtype), {"label": False}, ValueError, LABEL_KEYS_NOT_LABELS, id=f"{dtype} of {keys}")
+    for keys, dtype in [
+        (["a", "b"], "object"),
+        (["a", "b"], "str"),
+        (["a", "b"], "category"),
+        ([0, 1], "category"),
+        ([0, 1], "Sparse[int]"),
+    ]
+]
+
+
+@pytest.mark.parametrize(
+    ("data", "by", "options", "error", "message"), [*_KEYS_PANDAS_REFUSES, *_KEYS_REFUSED_HERE, *_KEYS_NO_LABELS]
+)
+def test_groupby_refuses_key(data, by, options, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        npg.groupby(data, by, **options).size()
+
+
+@pytest.mark.parametrize("dtype", ["category", "Sparse[int]", "Int64"])
+def test_groupby_label_false_reads_mapping_as_numpy(dtype):
+    """A column of a mapping is an array of numpy first: integers, where a pandas object has categories or a sparse key."""
+    actual = npg.groupby({"k": pd.Series([2, 0], dtype=dtype), "x": [5, 10]}, "k", label=False).sum()
+    assert {name: values.tolist() for name, values in actual.items()} == {"k": [0, 1, 2], "x": [10, 0, 5]}
 
 
 def test_groupby_keeps_name_of_column_called_size():
