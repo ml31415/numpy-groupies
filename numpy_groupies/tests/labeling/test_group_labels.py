@@ -26,6 +26,7 @@ from numpy_groupies.validation import (
     STEP_COUNT_DEPRECATED,
     STEP_INDICES_DEPRECATED,
     STEPS_NOT_1D,
+    VALUES_MASKED,
     VALUES_NOT_1D,
 )
 
@@ -104,6 +105,7 @@ def test_combine_labels(columns, labels):
     assert npg.combine_labels(columns).tolist() == labels
 
 
+_MASKED = np.ma.array([0, 1], mask=[False, True])
 # the labeling of labels refuses what is no integer label
 _REFUSED_LABELING = [
     pytest.param(lambda: npg.relabel_dense([[1, 2], [3, 4]]), ValueError, "1d", id="relabel_dense 2d"),
@@ -121,6 +123,14 @@ _REFUSED_LABELING = [
     ),
     pytest.param(lambda: npg.combine_labels([[[0, 1]], [[0, 1]]]), ValueError, "1d", id="combine_labels 2d"),
     pytest.param(lambda: npg.combine_labels([[0, 1], [0]]), ValueError, "same lengths", id="combine_labels lengths"),
+    *(
+        pytest.param(call, NotImplementedError, VALUES_MASKED, id=f"{name} masked")
+        for name, call in [
+            ("relabel_dense", lambda: npg.relabel_dense(_MASKED)),
+            ("combine_labels", lambda: npg.combine_labels([[0, 1], _MASKED])),
+            ("label_periods", lambda: npg.label_periods(_MASKED.astype("M8[D]"))),
+        ]
+    ),
     pytest.param(lambda: npg.combine_labels([]), ValueError, "at least one", id="combine_labels empty"),
     pytest.param(
         lambda: npg.combine_labels([[0, 1], ["a", "b"]]),
@@ -157,6 +167,15 @@ _REFUSED_DEPRECATED = [
         (lambda: npg.multi_arange(np.zeros((2, 2), dtype=int)), ValueError, STEPS_NOT_1D, "multi_arange 2d"),
         (lambda: npg.label_contiguous(np.zeros((2, 2), dtype=bool)), ValueError, VALUES_NOT_1D, "label_contiguous 2d"),
         (lambda: npg.step_count(np.zeros((2, 2), dtype=int)), ValueError, VALUES_NOT_1D, "step_count 2d"),
+        *(
+            (call, NotImplementedError, VALUES_MASKED, f"{name} masked")
+            for name, call in [
+                ("relabel_groups_unique", lambda: npg.relabel_groups_unique(_MASKED)),
+                ("relabel_masked mask", lambda: npg.relabel_masked([0, 1], _MASKED)),
+                ("label_contiguous", lambda: npg.label_contiguous(_MASKED)),
+                ("multi_arange", lambda: npg.multi_arange(_MASKED)),
+            ]
+        ),
     ]
 ]
 

@@ -27,6 +27,7 @@ from numpy_groupies.tests.helpers import (
     PYTHON_TYPE_OF_KIND,
     TWO_DIMENSIONS,
     assert_equal_by_parts,
+    assert_refuses_alike,
     assert_requested_dtype,
     assert_same_result,
     deselect_when,
@@ -283,6 +284,36 @@ def test_every_function_of_registry_has_default():
     """Every function of the registry has a default of its own; a nan variant shares the one of its plain form."""
     for name in function_names():
         assert fill_value_key(name) in default_fill_values, name
+
+
+# a masked array as the labels, as the values or as the fill, whether an item of it is masked or not, and inside a tuple
+# or a list, of which numpy makes an array without a mask
+_LABELS, _VALUES = np.array([0, 0, 1]), np.array([1.0, 2.0, 4.0])
+_MASKED_LABELS, _MASKED_VALUES = (np.ma.array(x, mask=[False, True, False]) for x in (_LABELS, _VALUES))
+_MASKED_CALLS = [
+    pytest.param(_LABELS, _MASKED_VALUES, {}, id="floats"),
+    pytest.param(_LABELS, np.ma.array(["a", None, "c"], mask=[False, True, False], dtype=object), {}, id="objects"),
+    pytest.param(_LABELS, np.ma.array(_VALUES), {}, id="no masked item"),
+    pytest.param(_MASKED_LABELS, _VALUES, {}, id="labels"),
+    pytest.param((_LABELS, _MASKED_LABELS), _VALUES, {}, id="labels in a tuple"),
+    pytest.param(_LABELS, [_VALUES, _MASKED_VALUES], {"axis": 1}, id="values in a list, along an axis"),
+    pytest.param(_LABELS, _VALUES, {"fill_value": np.ma.masked}, id="fill"),
+]
+
+
+@deselect_when(
+    lambda impl, door, kwargs: (
+        (door == "kernel" and (not is_numba(impl) or "axis" in kwargs)) or ("axis" in kwargs and is_purepy(impl))
+    ),
+    reason="the kernels are numba's and take no axis, as pure python takes none",
+)
+@pytest.mark.parametrize("door", ["aggregate", "callable", "kernel"])
+@pytest.mark.parametrize(["group_idx", "a", "kwargs"], _MASKED_CALLS)
+def test_masked_array_is_refused(impl, door, group_idx, a, kwargs):
+    func = first_value if door == "callable" else "first"
+    call = impl.first if door == "kernel" else functools.partial(impl.aggregate, func=func)
+    reference = aggregate_ref_along_axis if "axis" in kwargs else aggregate_ref
+    assert_refuses_alike(lambda: call(group_idx, a, **kwargs), lambda: reference(group_idx, a, func=func, **kwargs))
 
 
 def test_fill_value(impl):

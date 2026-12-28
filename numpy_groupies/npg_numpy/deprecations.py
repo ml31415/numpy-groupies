@@ -3,8 +3,8 @@ that names the replacement; they go in 1.0 at the latest.
 
 They keep what they answered so far - the dropped groups of ``relabel_masked`` in the group 0, the group 0 of
 ``relabel_groups_unique`` kept, the falsy values of ``label_contiguous`` at 0 - except what was wrong: a negative
-label is refused in the words of ``aggregate``, an empty input gives an empty result, a negative count of
-``multi_arange`` is refused.
+label and a masked array are refused in the words of ``aggregate``, an empty input gives an empty result, a negative
+count of ``multi_arange`` is refused.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import check_not_masked
 from numpy_groupies.npg_numpy.labeling import relabel_dense
 from numpy_groupies.validation import (
     LABEL_CONTIGUOUS_DEPRECATED,
@@ -47,9 +48,15 @@ def _warn_deprecated(message: str) -> None:
     warnings.warn(message, DeprecationWarning, stacklevel=3)
 
 
+def _read_array(values: npt.ArrayLike) -> npt.NDArray[Any]:
+    """The array of what a helper is given; a masked one is refused."""
+    check_not_masked(values)
+    return np.asarray(values)
+
+
 def _read_labels(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
     """The labels as an array, an empty one of integers where there are none; a negative label is refused."""
-    labels = np.asarray(group_idx)
+    labels = _read_array(group_idx)
     if labels.size == 0:
         return np.zeros(0, dtype=np.intp)
     if labels.dtype.kind == "i" and labels.min() < 0:
@@ -60,7 +67,7 @@ def _read_labels(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
 def _relabel_into_group_0(group_idx: npt.ArrayLike, keep_group: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """The labels of the groups kept, the gaps closed; the rows of a dropped group in the group 0, always kept."""
     labels = _read_labels(group_idx)
-    keep = np.asarray(keep_group).astype(bool)
+    keep = _read_array(keep_group).astype(bool)
     if keep.size == 0:
         raise ValueError(MASK_WITHOUT_GROUP_0)
     keep[0] = True
@@ -97,9 +104,7 @@ def relabel_groups_unique(group_idx: npt.ArrayLike) -> npt.NDArray[np.intp]:
 
 def _label_blocks(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """The contiguous blocks of equal truthy values numbered from 1 on, the falsy values 0."""
-    x = np.asarray(values)
-    if x.ndim != 1:
-        raise ValueError(VALUES_NOT_1D)
+    x = _read_runs(values)
     is_truthy = x.astype(bool)
     is_start = np.r_[is_truthy[:1], (x[1:] != x[:-1]) & is_truthy[1:]]
     blocks = np.cumsum(is_start, dtype=np.intp) * is_truthy
@@ -122,12 +127,12 @@ def label_contiguous_1d(values: npt.ArrayLike) -> npt.NDArray[np.intp]:
     return _label_blocks(values)
 
 
-def _read_runs(group_idx: npt.ArrayLike) -> npt.NDArray[Any]:
+def _read_runs(values: npt.ArrayLike) -> npt.NDArray[Any]:
     """The values whose runs are asked for, a 1d array."""
-    values = np.asarray(group_idx)
-    if values.ndim != 1:
+    runs = _read_array(values)
+    if runs.ndim != 1:
         raise ValueError(VALUES_NOT_1D)
-    return values
+    return runs
 
 
 def step_count(group_idx: npt.ArrayLike) -> int:
@@ -154,7 +159,7 @@ def multi_arange(n: npt.ArrayLike) -> npt.NDArray[np.intp]:
     """Concatenated ``np.arange`` runs: ``n = [0, 0, 3, 0, 2, 2, 1]`` gives ``[0, 1, 2, 0, 1, 0, 1, 0]``;
     deprecated. A negative count is refused with a ``ValueError``."""
     _warn_deprecated(MULTI_ARANGE_DEPRECATED)
-    counts = np.asarray(n)
+    counts = _read_array(n)
     if counts.ndim != 1:
         raise ValueError(STEPS_NOT_1D)
     counts = counts.astype(np.intp, casting="same_kind")

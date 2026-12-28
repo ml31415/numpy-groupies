@@ -6,7 +6,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.inputs import cast_into_native_order, check_not_masked
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.hints import unlikely
 from numpy_groupies.npg_numba.jit import njit_stable
@@ -141,6 +141,7 @@ def gather_into(
     """``unpack_into``, or ``unpack`` where ``out`` is None, with the indices of the jitted loop checked only
     where ``is_checked``: ``uaggregate`` checked its labels against the groups of the result already, and checks
     them here only for its skipped rows, which it fills.  Fancy indexing checks them in any case."""
+    check_not_masked(group_idx, ret)
     group_idx = np.asanyarray(group_idx)
     if out is None:
         # the result in native byte order, as the values of aggregate(), and widened for the fill
@@ -149,6 +150,7 @@ def gather_into(
         ret = ret.astype(dtype, copy=False)
         out = np.empty(group_idx.shape + ret.shape[1:], dtype=ret.dtype)
     else:
+        check_not_masked(out)
         _, fill = resolve_gather_dtype_and_fill(out.dtype, fill_value, requested=True)
     shape = group_idx.shape + ret.shape[1:]
     if out.shape != shape:

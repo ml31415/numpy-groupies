@@ -7,7 +7,7 @@ import numpy.typing as npt
 
 from numpy_groupies.dtypes import resolve_dtype_and_fill
 from numpy_groupies.fills import nan_of, unwrap_scalar_fill
-from numpy_groupies.inputs import cast_into_native_order
+from numpy_groupies.inputs import cast_into_native_order, check_not_masked
 from numpy_groupies.temporal import resolve_temporal_fill
 from numpy_groupies.typing import AFillValue, AResult
 from numpy_groupies.validation import (
@@ -112,6 +112,7 @@ def unpack(
         >>> unpack(np.array([1, -1, 0]), np.array([5, 7]), fill_value=-1)
         array([ 7, -1,  5])
     """
+    check_not_masked(group_idx, ret)
     # the pure python result is a list, gathered like any other sequence
     ret_array = ret if isinstance(ret, np.ndarray) else np.asarray(ret)
     # the result in native byte order, as the values of aggregate()

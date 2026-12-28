@@ -98,7 +98,7 @@ try:
     import numpy as np
 
     from numpy_groupies.dtypes import resolve_output_dtype, widen_for_fill
-    from numpy_groupies.inputs import resolve_value_column
+    from numpy_groupies.inputs import check_not_masked, resolve_value_column
 
     HAS_NUMPY = True
 except ImportError:  # numpy is optional to this implementation
@@ -146,6 +146,8 @@ def unpack(
     """
     # (an array of numpy is a sequence as well)
     results = cast("Sequence[Any]", ret)
+    if HAS_NUMPY:
+        check_not_masked(group_idx, ret)
     values_type = _infer_values_type(results)
     fill_type, fill = _resolve_unpack_fill(results, values_type, fill_value)
     indices = list(group_idx)
@@ -621,6 +623,8 @@ def aggregate(
     if values_dtype_at_entry is None and (dtype is not None or fill_value is not DEFAULT_FILL_VALUE):
         values_dtype_at_entry = _resolve_sequence_dtype(funcname, vals)
     fill_value, kwargs = resolve_call_arguments(funcname, fill_value, dtype, values_dtype_at_entry, kwargs)
+    if HAS_NUMPY:
+        check_not_masked(group_idx, a)
 
     n_rows = len(idx)
     _check_form_of_input(idx, vals, size)

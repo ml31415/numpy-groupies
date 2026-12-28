@@ -79,8 +79,9 @@ of a value column, and is no key. They are read by position: pandas `Series` amo
 where their indexes differ (`pd.DataFrame(data)` aligns them, `to_numpy()` hands them over by position).
 
 A list of values is read as a list of keys is, by the rules of [`npg.to_labels`](functions.md#labels): a nan or `None`
-among strings is a missing string, and a list of mixed kinds (`[1, "a"]`) is refused. A masked array is refused, but for
-one of numpy's strings of a fixed width (`<U1`), as the groupby itself answers them.
+among strings is a missing string, and a list of mixed kinds (`[1, "a"]`) is refused. A masked array is refused, also
+the one of strings the groupby itself answers (below): `result["word"].tolist()` hands it over again, a `None` for every
+missing string.
 
 The keys are columns of the answer, so no result may have the name of a key: `npg.groupby({"size": [7, 3, 7]},
 "size").size()` and `g.agg(key=("x", "sum"))` are refused, and so is one key given twice. A key without a name is

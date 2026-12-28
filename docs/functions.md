@@ -179,6 +179,20 @@ of a type the answer holds no value of is refused when the call is compiled. A `
    `d`-dimensional.
 5. **2-D / scalar.** Form 4 with a scalar `a`. Mostly used for N-D histograms.
 
+**Masked arrays.** A masked array (`np.ma.MaskedArray`) is refused with a `NotImplementedError` wherever an array is
+taken, whatever its dtype and whether an item of it is masked, also inside a list or a tuple: as the labels and the
+values here and of the kernels called from Python, as `fill_value` (`np.ma.masked` too) and `out`, by `unpack`,
+`to_labels`, the groupby and the deprecated helpers. Nothing in the package reads the mask. (An argument of a jitted
+function of your own is typed by Numba, before a kernel sees it.) Fill the masked items, or leave their rows out of
+every group:
+
+```python
+a = np.ma.array([1.0, 2.0, 4.0], mask=[False, True, False])
+group_idx = np.array([0, 0, 1])
+npg.nansum(group_idx, a.filled(np.nan))                                           # array([1., 4.])
+npg.sum(np.where(np.ma.getmaskarray(a), -1, group_idx), a.data, skip_negative_idx=True)   # array([1., 4.])
+```
+
 **Performance and memory layout.** In form 4, columns of `group_idx` should be contiguous in memory (`group_idx[:, 99]`
 should be one contiguous chunk). In form 3 all the data in `a` that belongs to one `group_idx[i]` should be contiguous —
 for `axis=1` that means `a[:, 55]` should be contiguous.

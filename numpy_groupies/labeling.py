@@ -21,10 +21,10 @@ from typing import Any, NamedTuple, cast
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import check_not_masked
 from numpy_groupies.validation import (
     COMBINED_LABELS_TOO_MANY,
     VALUES_CONVERTED,
-    VALUES_MASKED,
     VALUES_NOT_1D,
     VALUES_OF_COLUMN_CONVERTED,
     OutOfRangeError,
@@ -282,8 +282,7 @@ def read_labeled_values(values: Any) -> npt.NDArray[Any]:
 
 def _read_converted(values: Any) -> npt.NDArray[Any]:
     """The array numpy makes of values that are none, checked to hold them where it has one dimension."""
-    if isinstance(values, np.ma.MaskedArray):
-        raise NotImplementedError(VALUES_MASKED)
+    check_not_masked(values)
     dtype = getattr(values, "dtype", None)
     if isinstance(dtype, np.dtype):
         return np.asanyarray(values)

@@ -387,17 +387,10 @@ _EXTREMES_OF_EVERY_COLUMN = [
         id="min of every column",
     ),
 ]
-# a list is read as a list of keys is, and the masked strings of a result of the groupby are missing ones
+# a list is read as a list of keys is
 _MISSING_STRINGS = [
     pytest.param(
         {"k": [0, 0, 1], "x": ["b", float("nan"), "c"]}, {}, "count", {"k": [0, 1], "x": [1, 1]}, id="nan in a list of strings"
-    ),
-    pytest.param(
-        {"k": [0, 0, 1], "x": np.ma.array(["a", "b", "c"], mask=[True, False, True])},
-        {},
-        "first",
-        {"k": [0, 1], "x": ["b", None]},
-        id="masked strings",
     ),
 ]
 
@@ -526,6 +519,22 @@ _VALUES_REFUSED = [
     for name, values, aggregate, error, message in [
         ("mixed list", [1, "a"], lambda grouped: grouped["y"].first(), TypeError, VALUES_CONVERTED),
         ("masked numbers", np.ma.array([1, 2], mask=[True, False]), _ACCESSORS["sum"], NotImplementedError, VALUES_MASKED),
+        # as the groupby itself answers strings with a missing one
+        *(
+            (
+                f"masked strings, {name}",
+                np.ma.array(["a", "b"], mask=[True, False]),
+                aggregate,
+                NotImplementedError,
+                VALUES_MASKED,
+            )
+            for name, aggregate in [
+                ("selected", lambda grouped: grouped["y"].first()),
+                ("min of every column", lambda grouped: grouped.min()),
+                ("sum of every column", lambda grouped: grouped.sum()),
+            ]
+        ),
+        ("masked scalar", np.ma.masked, lambda grouped: grouped["y"].count(), NotImplementedError, VALUES_MASKED),
         ("two dimensions", np.ones((2, 2)), _ACCESSORS["sum"], ValueError, VALUES_NOT_1D),
         ("lists", [[1], [2, 3]], _ACCESSORS["sum"], ValueError, VALUES_NOT_1D),
         (

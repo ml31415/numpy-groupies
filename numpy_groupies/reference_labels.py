@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import check_not_masked
+
 
 def _is_missing(value: Any) -> bool:
     """Whether the value is the nan (either part of a complex value) or the NaT of its dtype."""
@@ -101,6 +103,7 @@ def to_labels_ref(
     object the one it is.  Values of a non-native byte order are taken in the native one, their uniques with them.
     The labels alone, or with ``return_uniques`` the pair of the labels and the value of every label.
     """
+    check_not_masked(values)
     arr = np.asarray(values)
     if not arr.dtype.isnative:
         arr = arr.astype(arr.dtype.newbyteorder("="))

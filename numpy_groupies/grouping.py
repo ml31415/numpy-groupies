@@ -22,7 +22,7 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import EXTREMES, func_argument_names, takes_strings
-from numpy_groupies.inputs import are_strings, cast_into_native_order
+from numpy_groupies.inputs import are_strings, cast_into_native_order, check_not_masked, is_masked
 from numpy_groupies.labeling import (
     MISSING_VALUES,
     combine_dense_labels,
@@ -589,10 +589,11 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         flavor = _import_flavor(items.__class__, _COLUMN_CLASSES)
         if flavor is not None:
             return bool(flavor.is_numeric_dtype(items.dtype))
+        # what is refused whatever it holds is refused by ``get_values``, not left out without a word: a masked array,
+        # and lists numpy reads no array of (of different lengths)
         try:
-            return np.asarray(items).dtype.kind in NUMERIC_KINDS
+            return is_masked(items) or np.asarray(items).dtype.kind in NUMERIC_KINDS
         except (ValueError, OverflowError):
-            # lists numpy reads no array of (of different lengths): refused by ``get_values``, not left out without a word
             return True
 
     def get_values(self, column: Any, func: str) -> ValueColumn:
@@ -606,11 +607,9 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
             read: ValueColumn = flavor.read_values(items, func)
             return read
         if _count_column_rows(items) is None:
+            check_not_masked(items)
             values = np.asarray(items)
         else:
-            if isinstance(items, np.ma.MaskedArray) and items.dtype.kind == "U":
-                # a result of the groupby itself, None where masked
-                items = np.array(items.tolist(), dtype=object)
             values = read_labeled_values(items)
         return ValueColumn(values, partial(find_missing_objects, values) if values.dtype.kind == "O" else None)
 
