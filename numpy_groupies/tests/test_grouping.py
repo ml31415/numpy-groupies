@@ -344,6 +344,7 @@ _OTHER_COLUMNS = [
     pytest.param({"k": [0, 1, 1], "x": 5}, {}, "sum", {"k": [0, 1], "x": [5, 10]}, id="sum of a scalar"),
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "mean", {"k": [0, 1], "x": [2.5, 2.5]}, id="mean of a scalar"),
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "count", {"k": [0, 1], "x": [1, 2]}, id="count of a scalar"),
+    pytest.param({"k": [0, 1, 1], "x": None}, {}, "count", {"k": [0, 1], "x": [0, 0]}, id="count of None"),
 ]
 # a list is read as a list of keys is, and the masked strings of a result of the groupby are missing ones
 _MISSING_STRINGS = [
@@ -438,6 +439,13 @@ _ARGUMENTS_REFUSED = [
             KeyError,
             GROUPBY_COLUMN_NOT_FOUND.format(name="k"),
         ),
+        (
+            "unknown column of a result",
+            {},
+            lambda grouped: grouped.agg(top=("x", "max"), total=("nope", "sum")),
+            KeyError,
+            GROUPBY_COLUMN_NOT_FOUND.format(name="nope"),
+        ),
         ("second selection", {}, lambda grouped: grouped["x"]["x"], KeyError, GROUPBY_SELECTED_TWICE),
         ("list of functions", {}, lambda grouped: grouped.agg({"x": ["sum", "max"]}), TypeError, AGG_FUNCTION_NOT_NAMED),
         ("callable", {}, lambda grouped: grouped["x"].agg(total=sum), TypeError, AGG_FUNCTION_NOT_NAMED),
@@ -455,7 +463,10 @@ _ARGUMENTS_REFUSED = [
             TypeError,
             GROUPBY_OPTION_NOT_BOOL.format(option="skipna", value=("x", "sum")),
         ),
-        ("label", {"label": 0}, _ACCESSORS["size"], TypeError, GROUPBY_OPTION_NOT_BOOL.format(option="label", value=0)),
+        *(
+            (option, {option: value}, _ACCESSORS["size"], TypeError, GROUPBY_OPTION_NOT_BOOL.format(option=option, value=value))
+            for option, value in [("sort", "no"), ("dropna", None), ("skipna", 1), ("label", 0)]
+        ),
         (
             "two quantiles",
             {},
@@ -519,22 +530,6 @@ def test_groupby_shares_nothing_with_the_caller():
     with pytest.raises(KeyError):
         grouped.agg({"y": "sum"})
     assert list(data) == ["k", "x"]
-
-
-@pytest.mark.parametrize("sort", [True, False])
-@pytest.mark.parametrize(
-    "keys",
-    [pytest.param([3.5, None, 1.5, 3.5], id="missing"), pytest.param([3, 1, 5, 3], id="labels without a row")],
-)
-def test_aggregate_with_the_labels_of_a_groupby(keys, sort):
-    """The recipe of docs/pandas.md for a function of the caller's own."""
-    data = {"k": np.array(keys, dtype=float if None in keys else int), "x": np.array([1, 2, 4, 8])}
-    grouped = npg.groupby(data, "k", sort=sort)
-    labels = grouped.grouping
-    by_label = npg.aggregate(labels.group_idx, data["x"], func=np.sum, size=labels.size)
-    desired = grouped["x"].sum()
-    np.testing.assert_array_equal(labels.select(by_label), desired["x"])
-    np.testing.assert_array_equal(labels.keys[0], desired["k"])
 
 
 def test_aliases():

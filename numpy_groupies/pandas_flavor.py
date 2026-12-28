@@ -28,8 +28,6 @@ from numpy_groupies.grouping import (
     ValueColumn,
     check_dtype_taken,
     check_integers_held,
-    compose_missing_finder,
-    is_categorical,
     is_hashable,
     read_package_functions,
     read_positional_keys,
@@ -41,7 +39,7 @@ from numpy_groupies.validation import (
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
 )
 
-__all__ = ["PandasFrame", "groupby"]
+__all__ = ["PandasFrame", "groupby", "is_numeric_dtype", "read_values"]
 
 
 def _compose_key(
@@ -127,34 +125,35 @@ def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
     return pd.Series(values.data).mask(np.ma.getmaskarray(values)).array
 
 
-def _read_values(column: pd.Series, func: str) -> ValueColumn:
-    """The values of a column for a function: numpy's as they are, the nullable numbers with a missing one as floats,
-    strings and the values of a categorical as pandas hands them over; every other dtype is refused."""
+def read_values(column: pd.Series | pd.Index | pd.api.extensions.ExtensionArray, func: str) -> ValueColumn:
+    """The values of a column, of a frame or a mapping, for a function: numpy's as they are, the nullable numbers with a
+    missing one as floats, strings and the values of a categorical as pandas hands them over; every other dtype is
+    refused."""
     dtype = column.dtype
-    if not isinstance(dtype, np.dtype) and _is_number(dtype):
-        # (a ``Sparse`` column has no such dtype)
-        check_dtype_taken(func, dtype, is_read=hasattr(dtype, "numpy_dtype"))
-        if not column.hasnans:
-            return ValueColumn(np.asarray(column.to_numpy(dtype=dtype.numpy_dtype)))
-        values = np.asarray(column.to_numpy(dtype=np.float64, na_value=np.nan))
-        if dtype.kind in "iu":
-            check_integers_held(func, column, values)
-        return ValueColumn(values, compose_missing_finder(column))
-    values = np.asarray(column.to_numpy())
-    if not isinstance(dtype, np.dtype):
-        # dates with a time zone, periods and intervals are objects to numpy, of the dtype strings have
-        is_held = values.dtype.kind != "O" or is_categorical(dtype) or dtype.type in (str, np.object_)
-        check_dtype_taken(func, dtype, is_read=is_held)
-        if values.dtype.kind == "f":
-            # the integers of a categorical with a missing one
-            check_integers_held(func, column, values)
-    return ValueColumn(values, compose_missing_finder(column) if values.dtype.kind == "O" else None)
+    if isinstance(dtype, np.dtype):
+        values = np.asarray(column.to_numpy())
+        return ValueColumn(values, column.isna if values.dtype.kind == "O" else None)
+    # (a ``Sparse`` column has no such dtype)
+    is_nullable = is_numeric_dtype(dtype) and hasattr(dtype, "numpy_dtype")
+    if is_nullable:
+        held = np.float64 if column.isna().any() else dtype.numpy_dtype
+        values = np.asarray(column.to_numpy(dtype=held, na_value=np.nan))
+    else:
+        values = np.asarray(column.to_numpy())
+    # dates with a time zone, periods and intervals are objects to numpy, of the dtype strings have
+    is_text = isinstance(dtype, pd.CategoricalDtype) or dtype.type in (str, np.object_)
+    is_read = is_nullable or is_text or not (is_numeric_dtype(dtype) or values.dtype.kind == "O")
+    check_dtype_taken(func, dtype, is_read=is_read)
+    if values.dtype.kind == "f" and getattr(dtype, "categories", column).dtype.kind in "iu":
+        # (the array selects faster than a ``Series``)
+        check_integers_held(func, values, pd.array(column, copy=False).__getitem__)
+    return ValueColumn(values, column.isna if is_nullable or values.dtype.kind == "O" else None)
 
 
-def _is_number(dtype: Any) -> bool:
+def is_numeric_dtype(dtype: Any) -> bool:
     """Whether a dtype is one of numbers or booleans, and not of categories of them."""
-    is_number = pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
-    return bool(is_number and not is_categorical(dtype))
+    is_numeric = pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
+    return bool(is_numeric and not isinstance(dtype, pd.CategoricalDtype))
 
 
 class PandasFrame(Frame[Any]):
@@ -189,8 +188,9 @@ class PandasFrame(Frame[Any]):
             is_name = is_hashable(name) and not is_missing_object(name)
         if not is_name or name not in columns:
             return []
-        found = columns.get_loc(name)
-        return [found] if isinstance(found, int) else np.arange(len(columns))[found].tolist()
+        # (a position, a slice or a mask of them)
+        positions: list[int] = np.atleast_1d(np.arange(len(columns))[columns.get_loc(name)]).tolist()
+        return positions
 
     def name_column(self, column: int) -> Hashable:
         name: Hashable = self._data.name if self._is_series else self._data.columns[column]
@@ -232,13 +232,13 @@ class PandasFrame(Frame[Any]):
         if n_levels:
             # (an index of one level reads an int as a position, though it is its name)
             return index.get_level_values(name) if isinstance(index, pd.MultiIndex) else index
-        return self._data[name] if columns else None
+        return self._get_column(columns[0]) if columns else None
 
     def is_numeric(self, column: int) -> bool:
-        return _is_number(self._get_column(column).dtype)
+        return is_numeric_dtype(self._get_column(column).dtype)
 
     def get_values(self, column: int, func: str) -> ValueColumn:
-        return _read_values(self._get_column(column), func)
+        return read_values(self._get_column(column), func)
 
     def compose_result_names(
         self, key_names: Sequence[Hashable], column_names: Sequence[Hashable]

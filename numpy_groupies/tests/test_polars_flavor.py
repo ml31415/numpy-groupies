@@ -62,7 +62,12 @@ def compose_frame(rng, rows=500):
     )
     # a column of strings with nulls
     words = compose_missing_words(rng, frame["num"].to_numpy())
-    return frame.with_columns(word=pl.Series(words.tolist(), dtype=pl.String))
+    return frame.with_columns(
+        word=pl.Series(words.tolist(), dtype=pl.String),
+        # keys numpy has no dtype for
+        price=(pl.col("num") / 4).cast(pl.Decimal(10, 2)),
+        wide=pl.col("num").cast(pl.Int128) + 2**70,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +76,7 @@ def frame(rng_mod):
     return compose_frame(rng_mod)
 
 
-KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", ["name", "num"], ["cat", "inull", "flag"]]
+KEYS = ["name", "num", "fkey", "cat", "day", "inull", "flag", "price", "wide", ["name", "num"], ["cat", "inull", "flag"]]
 
 
 def assert_same_groupby_result(actual, desired):
@@ -151,7 +156,7 @@ def test_groupby_takes_integer_keys_as_labels(frame):
 )
 def test_groupby_all_columns(frame, func, columns):
     """Without a selection: every numeric column, and for ``first`` every column."""
-    actual = getattr(frame.npg.groupby("num"), func)()
+    actual = getattr(frame.drop("price", "wide").npg.groupby("num"), func)()
     assert actual.columns == columns
 
 
@@ -188,6 +193,10 @@ def test_series_groupby(frame):
 ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
 
 
+class _OwnFrame(pl.DataFrame):
+    """A class of the caller's own over the one of polars."""
+
+
 @pytest.mark.parametrize(
     ("data", "by", "options", "func", "desired"),
     [
@@ -204,6 +213,16 @@ ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
             {"key_0": ["b", None], "x": [5, 10]},
             id="strings and nan",
         ),
+        # strings behind a missing key are strings
+        pytest.param(
+            ORDERS["x"],
+            np.array([None, "b"], dtype=object),
+            {"sort": False, "dropna": False},
+            "sum",
+            {"key_0": [None, "b"], "x": [5, 10]},
+            id="strings behind a None",
+        ),
+        pytest.param(_OwnFrame(ORDERS), "k", {}, "sum", {"k": [0, 1], "x": [5, 10]}, id="subclass"),
         # python objects are labeled as the ones of an array
         pytest.param(
             ORDERS["x"],
@@ -216,45 +235,45 @@ ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
     ],
 )
 def test_groupby_key_by_hand(data, by, options, func, desired):
-    assert getattr(npg.groupby(data, by, **options), func)().to_dict(as_series=False) == desired
+    pl_testing.assert_frame_equal(getattr(npg.groupby(data, by, **options), func)(), pl.DataFrame(desired))
 
 
-class _OwnFrame(pl.DataFrame):
-    """A class of the caller's own over the one of polars."""
+# the value columns numpy does not hold as they are, two rows of one group and one of another
+SIZES = pl.Series(["low", "high", "low"], dtype=pl.Enum(["low", "high"]))
+ZONED = pl.Series([datetime.datetime(2024, 1, day) for day in (1, 2, 3)]).dt.replace_time_zone("Europe/Berlin")
+LARGE = pl.Series([2**53 + 1, None, 1])
+FLAGS = pl.Series([False, None, True])
+# a group without a string before one with a string, whatever the dtype of the strings is
+_MISSING_FIRST = [
+    pytest.param(pl.Series([None, None, "a"], dtype=dtype), "first", True, EXPRESSIONS["first"], id=f"no first {name}")
+    for name, dtype in [
+        ("String", pl.String),
+        ("Categorical", pl.Categorical),
+        ("Enum", pl.Enum(["a"])),
+        ("Object", pl.Object),
+    ]
+]
 
 
+@pytest.mark.parametrize("compose", [pl.DataFrame, dict], ids=["frame", "mapping"])
 @pytest.mark.parametrize(
-    "keys",
+    ("values", "func", "skipna", "expression"),
     [
-        pytest.param(pl.Series([2.5, 1.0, 2.5]).cast(pl.Decimal(10, 2)), id="decimals"),
-        pytest.param(pl.Series([2**70, 1, 2**70], dtype=pl.Int128), id="integers of 128 bits"),
+        *_MISSING_FIRST,
+        pytest.param(pl.Series(["b", None, "a"]), "min", False, STRING_EXPRESSIONS["min", False], id="first min poisoned"),
+        pytest.param(SIZES, "last", True, EXPRESSIONS["last"], id="last of an Enum"),
+        pytest.param(ZONED, "nunique", True, EXPRESSIONS["nunique"], id="nunique of dates with a time zone"),
+        pytest.param(ZONED, "count", True, EXPRESSIONS["count"], id="count of dates with a time zone"),
+        pytest.param(LARGE, "count", True, EXPRESSIONS["count"], id="count of large integers"),
+        pytest.param(FLAGS, "any", True, lambda c: c.any(), id="any that skips a null"),
     ],
 )
-def test_groupby_key_keeps_dtype(keys):
-    data = _OwnFrame({"k": keys, "x": [1, 2, 4]})
-    pl_testing.assert_frame_equal(npg.groupby(data, "k").sum(), pl.DataFrame(data).group_by("k").sum().sort("k"))
-
-
-# the value columns numpy does not hold as they are, two rows of one group
-SIZES = pl.Series(["low", "high"], dtype=pl.Enum(["low", "high"]))
-ZONED = pl.Series([datetime.datetime(2024, 1, 1), datetime.datetime(2024, 1, 2)]).dt.replace_time_zone("Europe/Berlin")
-LARGE = pl.Series([2**53 + 1, None])
-FLAGS = pl.Series([False, None])
-
-
-@pytest.mark.parametrize(
-    ("values", "func", "desired"),
-    [
-        pytest.param(SIZES, "last", "high", id="last of an Enum"),
-        pytest.param(ZONED, "nunique", 2, id="nunique of dates with a time zone"),
-        pytest.param(ZONED, "count", 2, id="count of dates with a time zone"),
-        pytest.param(LARGE, "count", 1, id="count of large integers"),
-        pytest.param(FLAGS, "any", False, id="any that skips a null"),
-    ],
-)
-def test_groupby_values_by_hand(values, func, desired):
-    actual = getattr(npg.groupby(pl.DataFrame({"k": [0, 0], "x": values}), "k"), func)()
-    assert actual["x"].to_list() == [desired]
+def test_groupby_values_match_polars(compose, values, func, skipna, expression):
+    data = {"k": np.array([0, 0, 1]), "x": values}
+    actual = getattr(npg.groupby(compose(data), "k", skipna=skipna)["x"], func)()["x"]
+    desired = pl.DataFrame(data).group_by("k", maintain_order=True).agg(expression(pl.col("x")))
+    actual = actual.tolist() if compose is dict else actual.to_list()
+    assert actual == desired["x"].to_list()
 
 
 _DTYPES_NOT_TAKEN = [
@@ -268,12 +287,13 @@ _DTYPES_NOT_TAKEN = [
     )
     for name, values, func in [
         ("an Enum", SIZES, "max"),
+        ("a Categorical", SIZES.cast(pl.Categorical), "min"),
         ("dates with a time zone", ZONED, "max"),
-        ("decimals", pl.Series([0.5, None]).cast(pl.Decimal(10, 2)), "sum"),
-        ("integers of 128 bits", pl.Series([1, 2], dtype=pl.Int128), "sum"),
-        ("times of day", pl.Series([datetime.time(1), datetime.time(2)]), "count"),
-        ("lists", pl.Series([[1], [2, 3]]), "first"),
-        ("structs", pl.Series([{"a": 1}, {"a": 2}]), "count"),
+        ("decimals", pl.Series([0.5, None, 1]).cast(pl.Decimal(10, 2)), "sum"),
+        ("integers of 128 bits", pl.Series([1, 2, 3], dtype=pl.Int128), "sum"),
+        ("times of day", pl.Series([datetime.time(hour) for hour in (1, 2, 3)]), "count"),
+        ("lists", pl.Series([[1], [2, 3], []]), "first"),
+        ("structs", pl.Series([{"a": 1}, {"a": 2}, {"a": 3}]), "count"),
     ]
 ]
 _VALUES_REFUSED = [
@@ -281,12 +301,21 @@ _VALUES_REFUSED = [
     pytest.param(
         FLAGS, "any", {"skipna": False}, NotImplementedError, GROUPBY_FLAG_UNDECIDED.format(func="any"), id="any with a null"
     ),
+    pytest.param(
+        pl.Series([None] * 3),
+        "any",
+        {"skipna": False},
+        NotImplementedError,
+        GROUPBY_FLAG_UNDECIDED.format(func="any"),
+        id="any of nulls alone",
+    ),
 ]
 
 
+@pytest.mark.parametrize("compose", [pl.DataFrame, dict], ids=["frame", "mapping"])
 @pytest.mark.parametrize(("values", "func", "options", "error", "message"), [*_DTYPES_NOT_TAKEN, *_VALUES_REFUSED])
-def test_groupby_refuses_values(values, func, options, error, message):
-    grouped = npg.groupby(pl.DataFrame({"k": [0, 0], "x": values}), "k")
+def test_groupby_refuses_values(compose, values, func, options, error, message):
+    grouped = npg.groupby(compose({"k": np.array([0, 0, 1]), "x": values}), "k")
     with pytest.raises(error, match=re.escape(f"the column 'x' is not aggregated: {message}")):
         getattr(grouped["x"], func)(**options)
 

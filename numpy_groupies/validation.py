@@ -385,8 +385,7 @@ GROUPBY_KEY_NOT_TAKEN = (
     "Series), and a list is several keys."
 )
 GROUPBY_NAME_AMBIGUOUS = (
-    "groupby: {name!r} is the name of more than one column or level of the index; rename one of them, or pass the keys "
-    "themselves."
+    "groupby: {name!r} is the name of more than one column or level of the index; rename all of them but one."
 )
 GROUPBY_SERIES_KEY_NOT_UNIQUE = (
     "groupby: a Series key is read by its index, which has duplicate labels and is not the one of the data; pass its "
@@ -414,7 +413,7 @@ GROUPBY_POLARS_UNIT_NOT_HELD = (
     "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
 )
 # a column that is not aggregated: which one, and why
-GROUPBY_COLUMN_REFUSED = "groupby: the column {name!r} is not aggregated: {error}"
+GROUPBY_COLUMN_REFUSED = "groupby: the column {name} is not aggregated: {error}"
 GROUPBY_DTYPE_NOT_TAKEN = (
     "no {func} of values of the dtype {dtype}, which numpy does not hold as they are; convert the column (categories to "
     "their values or codes, dates to ones without a time zone, others to numbers or strings) or leave it out."
@@ -1452,7 +1451,7 @@ def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
         raise TypeError(QUANTILE_NOT_A_NUMBER.format(func=func, q=q)) from None
     if not is_within:
         raise ValueError(PERCENTILE_OUT_OF_RANGE if is_percentile else QUANTILE_OUT_OF_RANGE)
-    if method not in QUANTILE_METHODS:
+    if not isinstance(method, str) or method not in QUANTILE_METHODS:
         raise ValueError(QUANTILE_METHOD_UNKNOWN.format(method=method, known=sorted(QUANTILE_METHODS)))
 
 

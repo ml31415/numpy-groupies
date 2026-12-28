@@ -30,15 +30,13 @@ from numpy_groupies.grouping import (
     ValueColumn,
     check_dtype_taken,
     check_integers_held,
-    compose_missing_finder,
     read_package_functions,
     read_positional_keys,
-    unmask_strings,
 )
 from numpy_groupies.labeling import find_missing_labeled, read_labeled_values
 from numpy_groupies.validation import GROUPBY_POLARS_UNIT_NOT_HELD
 
-__all__ = ["PolarsFrame", "groupby"]
+__all__ = ["PolarsFrame", "groupby", "is_numeric_dtype", "read_values"]
 
 # the name of the answer of a series without a name
 _UNNAMED_VALUES = "value"
@@ -52,9 +50,14 @@ _NUMBERS_NOT_READ = (pl.Decimal, pl.Int128, pl.UInt128)
 _READ_DTYPES = (pl.String, pl.Categorical, pl.Enum, pl.Date, pl.Datetime, pl.Duration, pl.Object, pl.Null)
 
 
+def is_numeric_dtype(dtype: pl.DataType) -> bool:
+    """Whether a dtype is one of numbers or booleans."""
+    return dtype.is_numeric() or isinstance(dtype, pl.Boolean)
+
+
 def _is_number(dtype: pl.DataType) -> bool:
     """Whether a dtype is one of the numbers and booleans numpy has: no decimal, no integer of 128 bits."""
-    return dtype.is_numeric() and not isinstance(dtype, _NUMBERS_NOT_READ) or isinstance(dtype, pl.Boolean)
+    return is_numeric_dtype(dtype) and not isinstance(dtype, _NUMBERS_NOT_READ)
 
 
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
@@ -84,27 +87,26 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     return KeyColumn(name, codes, restore=restore, missing=-1)
 
 
-def _restore_objects(uniques: npt.NDArray[Any]) -> npt.NDArray[np.object_]:
+def _restore_objects(uniques: npt.NDArray[Any]) -> pl.Series:
     """The keys among objects as polars reads them: a missing one, a nan among strings as well, is its null."""
     keys = uniques.astype(object)
     keys[find_missing_labeled(uniques)] = None
-    return keys
+    # (the first object tells polars the dtype, and a None tells none)
+    return pl.Series(keys.tolist(), dtype=pl.Series(keys[keys != None]).dtype)
 
 
-def _read_values(column: pl.Series, func: str) -> ValueColumn:
-    """The values of a column for a function: numbers with a null as floats, every other dtype numpy has the values of as
-    polars hands them over; the others are refused."""
+def read_values(column: pl.Series, func: str) -> ValueColumn:
+    """The values of a column, of a frame or a mapping, for a function: numbers with a null as floats, every other dtype
+    numpy has the values of as polars hands them over; the others are refused."""
     dtype = column.dtype
     is_number = _is_number(dtype)
     check_dtype_taken(func, dtype, is_read=is_number or isinstance(dtype, _READ_DTYPES))
-    if is_number and column.null_count():
-        # the nulls are nans, as ``aggregate`` knows the missing values
-        values = np.asarray(column.cast(pl.Float64).to_numpy())
-        if dtype.is_integer():
-            check_integers_held(func, column, values)
-        return ValueColumn(values, compose_missing_finder(column))
-    values = np.asarray(column.to_numpy())
-    return ValueColumn(values, compose_missing_finder(column) if values.dtype.kind == "O" else None)
+    has_nulls = is_number and column.null_count() > 0
+    # the nulls are nans, as ``aggregate`` knows the missing values
+    values = np.asarray((column.cast(pl.Float64) if has_nulls else column).to_numpy())
+    if has_nulls and dtype.is_integer():
+        check_integers_held(func, values, column.filter)
+    return ValueColumn(values, column.is_null if values.dtype.kind in ("f", "O") else None)
 
 
 class PolarsFrame(Frame["pl.DataFrame"]):
@@ -131,8 +133,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         return len(self._data)
 
     def is_numeric(self, column: str) -> bool:
-        dtype = self._get_column(column).dtype
-        return bool(dtype.is_numeric() or dtype == pl.Boolean)
+        return is_numeric_dtype(self._get_column(column).dtype)
 
     def get_key(self, by: Any) -> KeyColumn:
         if self.find_columns(by):
@@ -145,13 +146,13 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
     def get_values(self, column: str, func: str) -> ValueColumn:
-        return _read_values(self._get_column(column), func)
+        return read_values(self._get_column(column), func)
 
     def build_result(
         self, grouping: Grouping, names: Sequence[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
         composed = [
-            pl.Series(unmask_strings(values), dtype=pl.String) if isinstance(values, np.ma.MaskedArray) else values
+            pl.Series(values.tolist(), dtype=pl.String) if isinstance(values, np.ma.MaskedArray) else values
             for values in columns
         ]
         return pl.DataFrame([pl.Series(str(name), column) for name, column in zip(names, [*grouping.keys, *composed])])

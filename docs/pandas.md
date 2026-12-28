@@ -40,12 +40,13 @@ as well, with these differences:
 
 - **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value.
   `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls, and the nans
-  in its `min` and `max` alone. Numbers with nulls are computed as `float64`, and a group of them without a value
-  answers a nan and not a null. A null string is skipped as the missing strings of pandas are, and a group without a
-  string answers a null, as one without a date does.
+  in its `min` and `max` alone. Numbers with nulls are computed as `float64`, and where polars answers a null for a
+  group of them without a value, the answer is a nan. A null string is skipped as the missing strings of pandas are, and
+  a group without a string answers a null, as one without a date does.
 - **A nan key is a missing key**, as a null is: polars has a group for each of the two. Its rows are left out, and with
   `dropna=False` the nans and the nulls are one group, its key the null (the nan in a column without a null).
-- **`quantile` interpolates** between two values, as pandas does; the default of polars is the nearest one.
+- **`quantile` interpolates** between two values, as pandas does; the default of polars is the nearest one. The
+  `quantile` and the `mean` of a `Date` column are dates, cut to the day; polars answers the time of the day as well.
 - **The groups are sorted by their keys** unless `sort=False` asks for the order of their first appearance (the
   `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
 - **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
@@ -59,8 +60,8 @@ as well, with these differences:
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
 - **The keys are columns of the answer**, so a result named as a key is refused
   (see [Without pandas](#without-pandas)): `npg.groupby(df, df["k"] > 1).sum()` would have two columns `k`, where
-  polars leaves the values of `k` out without a word. Select other columns or rename the key. A column selected twice is
-  refused for the same reason.
+  polars leaves the values of `k` out without a word. Select other columns or rename the key. A list that names a
+  column twice is refused for the same reason.
 
 ## Without pandas
 
@@ -78,7 +79,7 @@ where their indexes differ (`pd.DataFrame(data)` aligns them, `to_numpy()` hands
 
 A list of values is read as a list of keys is, by the rules of [`npg.to_labels`](functions.md#labels): a nan or `None`
 among strings is a missing string, and a list of mixed kinds (`[1, "a"]`) is refused. A masked array is refused, but for
-one of strings, which a result of the groupby is.
+one of numpy's strings of a fixed width (`<U1`), as the groupby itself answers them.
 
 The keys are columns of the answer, so no result may have the name of a key: `npg.groupby({"size": [7, 3, 7]},
 "size").size()` and `g.agg(key=("x", "sum"))` are refused, and so is one key given twice. A key without a name is
@@ -98,11 +99,11 @@ g["word"].min()
 | Call | Meaning |
 | ---- | ------- |
 | `npg.groupby(data, by, sort=True, dropna=True, skipna=True, label=None)` | `by`: a key or a list of keys, see [The keys](#the-keys) |
-| `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`), selected once |
+| `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`); a selection is not narrowed by another one |
 | `sum prod mean median std var min max first last any all nunique count quantile(q)` | the reductions; without a selection over every numeric column that is no key |
 | `g.size()` | the rows of every group |
 | `g.agg("sum")`, `g.agg({"x": "sum", "y": "mean"})` | by name, or by column |
-| `g.agg(total=("x", "sum"))`, `g["x"].agg(total="sum")` | named (also with `pd.NamedAgg`): a frame of the results; the second one for one column, or a `Series`. `"size"` counts the rows here as well |
+| `g.agg(total=("x", "sum"))`, `g["x"].agg(total="sum")` | named (also with `pd.NamedAgg`): a frame of the results; the second one for one column, or a `Series`. `"size"` counts the rows here as well. A selected column may be named again, which pandas refuses: `g["x"].agg(total=("x", "sum"))`, `g["x"].agg({"x": "sum"})` |
 | `g.ngroups`, `g.grouping` | the number of the groups; the group labels of the rows and the keys of the groups |
 
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and
@@ -129,17 +130,17 @@ default (`None`, nan, NaT, `NA`), and refused in its words (`[1, "1"]`, a masked
 
 ## The values
 
-Numbers, booleans, dates, durations and strings are aggregated. A column of another dtype is refused with a
-`NotImplementedError` that names it, wherever numpy does not hold what the function needs of its values; `size` counts
-the rows of all of them:
+Numbers, booleans, dates, durations and strings are aggregated. A column whose values numpy does not hold is refused by
+its name; `size` counts the rows of any. A column of pandas or polars is read by the same rules in a frame and in a
+mapping:
 
 | Column | What is answered |
 | ------ | ---------------- |
-| Nullable numbers and booleans with a missing value | computed as `float64`; integers this does not hold (beyond 2\*\*53) are refused with a `LossyConversionError`, but for `count`, `any` and `all` |
-| Categories, `pl.Enum` | `count`, `nunique`, `any`, `all`, and `first` and `last`, which hand out the value and not the dtype of the categories. `min`, `max` and arithmetic are refused: numpy knows neither the order of the categories nor that they are none |
+| Nullable numbers and booleans with a missing value | computed as `float64`; integers a float does not hold (2\*\*53 + 1) are refused with a `LossyConversionError`, but for `count`, `any` and `all` |
+| Categories of strings or numbers, `pl.Enum` | `count`, `nunique`, `first` and `last`, which hand out the value and not the dtype of the categories. `min`, `max` and arithmetic are refused: numpy does not know the order of the categories |
 | Dates with a time zone | in polars `count`, `nunique`, `any` and `all`; in pandas refused |
 | Periods, intervals, sparse numbers, decimals, integers of 128 bits, times of day, lists, structs | refused |
-| Python objects | taken as strings, where all but the missing ones are |
+| Python objects | taken as strings, where all but the missing ones are; other objects are refused |
 
 Convert the column (`astype`, `cast`), or select the others. numpy's strings end before a null character at their end:
 `"a\x00"` is answered as `"a"`, and `nunique` counts the two as one.
@@ -150,7 +151,7 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 
 - Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
   hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew. The data are read when
-  they are needed: a key column changed before the first answer is seen, afterwards only the values are read again.
+  they are needed and not copied: leave them unchanged as long as `g` is used.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
   labeling as long as their combinations are not far more than the rows; beyond that the combinations are labeled.

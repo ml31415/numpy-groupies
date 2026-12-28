@@ -1411,6 +1411,12 @@ def test_check_takes(check, arguments):
             "unknown interpolation method 'Linear' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
         ),
         (
+            check_quantile_arguments,
+            ("quantile", 0.5, ["linear"]),
+            ValueError,
+            "unknown interpolation method '['linear']' - use one of ['higher', 'linear', 'lower', 'midpoint', 'nearest']",
+        ),
+        (
             check_topk_input,
             (2,),
             ValueError,
