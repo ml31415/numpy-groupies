@@ -32,8 +32,8 @@ kernels whose arithmetic can take temporal values aggregate them directly
 cumulative product, the sum of squares, the dispersion, the higher moments,
 the trapezoid, the truthiness and the sort refuse them by name, and the mean,
 the median and the quantiles answer on the ticks, the mean exact, cut towards
-zero like numpy.  What numpy refuses for a datetime64 alone - its sum, its
-cumulative sum and its median - the kernels refuse as well, like ``aggregate()``.
+zero like numpy.  What numpy refuses for a datetime64 alone - its sum and its
+cumulative sum - the kernels refuse as well, like ``aggregate()``.
 """
 
 from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily

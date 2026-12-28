@@ -32,8 +32,8 @@ pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelt
 DTYPES = ["M8[s]", "M8[ns]", "m8[s]", "m8[ns]"]
 
 # the functions whose answer is a value of the input for both kinds: the
-# package refuses the sum and the median of dates on the words of numpy, and
-# answers the mean of dates on the ticks although numpy itself refuses it
+# package refuses the sum of dates on the words of numpy, and answers the mean and
+# the median of dates on the ticks although numpy itself refuses them
 NAT_FILL_FUNCS = ["min", "max", "first", "last", "mean"]
 # the sum of durations answers a value of the input as well, where the sum of
 # dates names nothing
@@ -49,8 +49,8 @@ NAT_TICKS = np.array([-30, NAT, NAT, NAT, 60, 5, 11, 15, NAT, 5, NAT, 4])
 # the mode counts it never (the positions and the counts: _POSITIONS_AND_COUNTS_OF_DATES)
 NAT_DATE_FUNCS = [
     *NAT_FILL_FUNCS,
-    *["sort", "mode", "allnan", "anynan", "quantile"],
-    *["nanmin", "nanmax", "nanfirst", "nanlast", "nanmean", "nanquantile"],
+    *["sort", "mode", "allnan", "anynan", "median", "quantile"],
+    *["nanmin", "nanmax", "nanfirst", "nanlast", "nanmean", "nanmedian", "nanquantile"],
 ]
 # and of durations, which numpy sums as well
 NAT_DURATION_FUNCS = [*NAT_FILL_FUNCS, "sort", "median", "nanmedian", "sum", "nansum", "cumsum", "nancumsum", "cummax"]
@@ -188,11 +188,11 @@ _POSITIONS_AND_COUNTS_OF_DATES_BESIDE_A_SKIPPED_ROW = [
 # value as a nan, of every type
 _FILLS_NAMING_A_VALUE = (7, np.int32(7), True, np.nan, np.float32("nan"), np.array(7), np.array(np.nan))
 # the functions of dates whose fill such a value is: those of NO_VALUE_FILL_FUNCS but the position, whose fill is
-# a whole number of no kind, but the sort, which takes no fill, and but the running sum, the median and the sum,
-# which numpy refuses of dates
-_DATE_FUNCS_FILLED_WITH_A_VALUE = ("max", "nanmax", "first", "mean", "quantile")
-# the functions of durations whose fill such a value is: numpy sums durations, and takes their median
-_DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum", "nanmedian", "sum")
+# a whole number of no kind, but the sort, which takes no fill, and but the running sum and the sum, which numpy
+# refuses of dates
+_DATE_FUNCS_FILLED_WITH_A_VALUE = ("max", "nanmax", "first", "mean", "nanmedian", "quantile")
+# the functions of durations whose fill such a value is: numpy sums durations
+_DURATION_FUNCS_FILLED_WITH_A_VALUE = (*_DATE_FUNCS_FILLED_WITH_A_VALUE, "cumsum", "sum")
 
 # a fill that names a duration is taken - and one in another unit: the empty group holds it, and a row of a skipped
 # label of the functions with a result per row
@@ -721,14 +721,13 @@ def test_sort_keeps_largest_tick_beside_nat(impl, reverse):
 
 # the quantile and the percentile are not among the refusals of dates: numpy
 # computes them of a datetime64 (numpy/numpy#11620, closed with
-# numpy/numpy#11627), while the median it cannot - it adds two middles, and
-# numpy has no addition of datetime64 values
+# numpy/numpy#11627) - nor are the mean and the median, which numpy refuses, as
+# it has no addition of datetime64 values: the ticks have a mean and a middle
 _DATETIME_REFUSED = [
     "sum",
     "prod",
     "cumsum",
     "cumprod",
-    "median",
     "var",
     "std",
     "skew",

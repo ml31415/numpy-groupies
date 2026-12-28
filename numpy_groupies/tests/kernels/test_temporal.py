@@ -122,7 +122,7 @@ def test_bare_kernel_accumulates_durations_with_nat():
     )
 
 
-@pytest.mark.parametrize("func", ["sort", "var", "std", "sum", "median", "nanmedian"])
+@pytest.mark.parametrize("func", ["sort", "var", "std", "sum"])
 def test_bare_kernel_refuses_uncomputable_input(func):
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
@@ -141,6 +141,8 @@ def test_bare_kernel_refuses_uncomputable_input(func):
         # which wraps in int64 where the deviations of the ticks stay exact
         ("mean", (2,), "2011-01-02T00:00:00"),
         ("nanmean", (2,), "2011-01-02T00:00:00"),
+        ("median", (2,), "2011-01-02T00:00:00"),
+        ("nanmedian", (2,), "2011-01-02T00:00:00"),
         ("quantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
         ("nanquantile", (0.5, "linear", 2), "2011-01-02T00:00:00"),
         ("percentile", (50.0, "linear", 2), "2011-01-02T00:00:00"),
@@ -148,7 +150,7 @@ def test_bare_kernel_refuses_uncomputable_input(func):
     ],
 )
 def test_bare_kernel_takes_temporal_input_on_ticks(func, args, desired):
-    """The kernel of the mean and of the quantile answers the
+    """The kernel of the mean, of the median and of the quantile answers the
     temporal input: it hands the ticks to the kernel of the ticks and views
     the answer back into the unit of the input."""
     group_idx = np.array([0, 0])
@@ -164,8 +166,7 @@ def test_bare_kernel_takes_temporal_input_on_ticks(func, args, desired):
 def test_bare_kernel_returns_mean_and_median_of_durations_on_ticks(func):
     """The mean and the median of durations are answered on the ticks, the
     half of a tick cut towards zero on both sides of it, like ``np.mean`` and
-    ``np.median`` - the median of dates is refused, by the kernel as
-    by ``aggregate()``."""
+    ``np.median``."""
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1, 4, -4, -1], dtype="m8[s]")
     actual = getattr(npg_numba, func)(group_idx, a, 3)
@@ -221,7 +222,7 @@ def test_fill_tick_is_read_alike_by_engine_and_kernels(fill_value, a_dtype, defa
 
 
 def test_jitted_kernel_takes_temporal_input():
-    """The kernels of the mean and the quantile are called from jitted code
+    """The kernels of the mean, the median and the quantile are called from jitted code
     with temporal values - the ticks are the int64 the kernel works on, and
     the quantile at a half is the middle of the median there too."""
 
@@ -230,15 +231,18 @@ def test_jitted_kernel_takes_temporal_input():
         return npg_numba.mean(group_idx, a)
 
     @njit_stable
+    def jitted_median(group_idx, a):
+        return npg_numba.median(group_idx, a)
+
+    @njit_stable
     def jitted_quantile(group_idx, a):
         return npg_numba.quantile(group_idx, a, 0.5)
 
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-03", "2011-01-01"], dtype="M8[s]")
-    actual = jitted_mean(group_idx, a)
-    np.testing.assert_array_equal(actual, np.array(["2011-01-02T00:00:00"], dtype="M8[s]"))
     halves = np.array([0, 3, -3, 0], dtype="m8[s]")
-    for jitted in (jitted_mean, jitted_quantile):
+    for jitted in (jitted_mean, jitted_median, jitted_quantile):
+        np.testing.assert_array_equal(jitted(group_idx, a), np.array(["2011-01-02T00:00:00"], dtype="M8[s]"))
         np.testing.assert_array_equal(jitted(np.array([0, 0, 1, 1]), halves), np.array([1, -1], dtype="m8[s]"))
 
 

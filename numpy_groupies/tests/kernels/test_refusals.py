@@ -188,6 +188,8 @@ _TEMPORAL_KERNELS = frozenset(
         # the arithmetic of the values would be in float64
         "mean",
         "nanmean",
+        "median",
+        "nanmedian",
         "quantile",
         "nanquantile",
         "percentile",
@@ -203,10 +205,8 @@ _TEMPORAL_KERNELS = frozenset(
 
 
 # the durations add up (NaT included, which the addition propagates), so the
-# sum and the cumulative sums of a timedelta64 are taken as well - and so is
-# its median, which averages two durations where two dates have no middle
-# (numpy refuses the median of a datetime64, and so does aggregate())
-_TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "median", "nancumsum", "nanmedian", "nansum", "sum"})
+# sum and the cumulative sums of a timedelta64 are taken as well
+_TEMPORAL_TIMEDELTA_KERNELS = frozenset({"cumsum", "nancumsum", "nansum", "sum"})
 
 
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED, _THROUGH_AGGREGATE])
