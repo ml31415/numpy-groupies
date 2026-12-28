@@ -558,8 +558,12 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
                 n_rows = length
             elif length is not None and length != n_rows:
                 raise ValueError(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))
-        # (a pandas ``Series`` has an index to reset; ``index`` of a list is a method)
-        indexes = [column.index for column in columns if hasattr(column, "reset_index")]
+        # (of pandas alone: ``index`` of a list is a method, of an xarray ``DataArray`` a coordinate it may have)
+        indexes = [
+            column.index
+            for column in columns
+            if hasattr(column, "index") and _import_flavor(column.__class__, ("Series",))
+        ]
         for index in indexes[1:]:
             if not indexes[0].equals(index):
                 raise ValueError(GROUPBY_SERIES_INDEXES_DIFFER)
@@ -583,6 +587,9 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
     def get_values(self, column: Any, func: str) -> ValueColumn:
         items = self._data[column]
+        if type(items) is np.ndarray and items.ndim == 1 and items.dtype.kind != "O":
+            # (nothing to look up nor to convert: 1 us of the 50 a groupby of ten rows takes)
+            return ValueColumn(items)
         flavor = _import_flavor(items.__class__, _COLUMN_CLASSES)
         if flavor is not None:
             # as in a frame of its library
@@ -782,8 +789,9 @@ class GroupBy(Generic[TResult]):
         """The groups of the rows; labeled at the first use."""
         if self._grouping is None:
             keys = [self._frame.get_key(by) for by in self._by]
-            # (two keys of one name are refused by every accessor)
-            self._frame.compose_result_names([key.name for key in keys], ())
+            if len(keys) > 1:
+                # (two keys of one name are refused by every accessor)
+                self._frame.compose_result_names([key.name for key in keys], ())
             self._grouping = label_keys(
                 self._functions,
                 keys,

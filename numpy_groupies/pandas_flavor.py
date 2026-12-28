@@ -130,7 +130,8 @@ def read_values(column: pd.Series | pd.Index | pd.api.extensions.ExtensionArray,
     missing one as floats, strings and the values of a categorical as pandas hands them over; every other dtype is
     refused."""
     dtype = column.dtype
-    if isinstance(dtype, np.dtype):
+    # (the ``array`` of a ``Series`` of numpy's values has a dtype of its own)
+    if isinstance(dtype, np.dtype) or isinstance(column, pd.arrays.NumpyExtensionArray):
         values = np.asarray(column.to_numpy())
         return ValueColumn(values, column.isna if values.dtype.kind == "O" else None)
     # (a ``Sparse`` column has no such dtype)
@@ -147,7 +148,8 @@ def read_values(column: pd.Series | pd.Index | pd.api.extensions.ExtensionArray,
     if values.dtype.kind == "f" and getattr(dtype, "categories", column).dtype.kind in "iu":
         # (the array selects faster than a ``Series``)
         check_integers_held(func, values, pd.array(column, copy=False).__getitem__)
-    return ValueColumn(values, column.isna if is_nullable or values.dtype.kind == "O" else None)
+    # (the nans are the missing values: of a nullable column and among categories, which hold none)
+    return ValueColumn(values, column.isna if values.dtype.kind in ("f", "O") else None)
 
 
 def is_numeric_dtype(dtype: Any) -> bool:

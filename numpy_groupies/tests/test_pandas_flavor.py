@@ -413,6 +413,8 @@ LARGE = pd.array([2**53 + 1, 2**53, None], dtype="Int64")
         pytest.param(LARGE, "count", {}, id="count of large integers"),
         # the group is decided without the missing value
         pytest.param(pd.array([5, None, 0], dtype="Int64"), "any", {"skipna": False}, id="any with a true value"),
+        # a nan of numpy is a true value, in an array of pandas as well
+        pytest.param(pd.Series([0.0, None, 1.0]).array, "any", {"skipna": False}, id="any with a nan of numpy"),
     ],
 )
 def test_groupby_values_match_pandas(compose, values, func, options):
@@ -463,6 +465,14 @@ _OTHER_VALUES_REFUSED = [
         NotImplementedError,
         GROUPBY_FLAG_UNDECIDED.format(func="all"),
         id="flags",
+    ),
+    pytest.param(
+        pd.Categorical(pd.array([0, None, 1], dtype="Int64")),
+        "any",
+        {"skipna": False},
+        NotImplementedError,
+        GROUPBY_FLAG_UNDECIDED.format(func="any"),
+        id="any of categories",
     ),
     pytest.param(
         np.array([1, 2, 3], dtype=object), "count", {}, TypeError, OBJECT_COLUMN_NOT_STRINGS.format(type_name="int"), id="objects"

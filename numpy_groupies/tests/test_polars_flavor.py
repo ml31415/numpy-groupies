@@ -1,6 +1,7 @@
 """The groupby of the package on polars objects, held against the ``group_by`` of polars."""
 
 import datetime
+import enum
 import re
 import subprocess
 import sys
@@ -193,6 +194,29 @@ def test_series_groupby(frame):
 ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
 
 
+class _Channel(enum.Enum):
+    WEB = 1
+    STORE = 2
+
+
+# keys that are not all strings stay the objects they are, behind a missing one as well
+_OBJECT_KEYS = [
+    pytest.param(
+        pl.Series("x", [5, 10, 20]),
+        np.array(keys, dtype=object),
+        {"sort": False, "dropna": False},
+        "sum",
+        {"key_0": np.array(keys, dtype=object), "x": [5, 10, 20]},
+        id=name,
+    )
+    for name, keys in [
+        ("members of an enum", [_Channel.STORE, _Channel.WEB, None]),
+        ("members behind a None", [None, _Channel.STORE, _Channel.WEB]),
+        ("mixed kinds behind a None", [None, "a", 1]),
+    ]
+]
+
+
 class _OwnFrame(pl.DataFrame):
     """A class of the caller's own over the one of polars."""
 
@@ -232,10 +256,14 @@ class _OwnFrame(pl.DataFrame):
             {"o": ["a", "b"], "x": [10, 5]},
             id="python objects",
         ),
+        *_OBJECT_KEYS,
     ],
 )
 def test_groupby_key_by_hand(data, by, options, func, desired):
-    pl_testing.assert_frame_equal(getattr(npg.groupby(data, by, **options), func)(), pl.DataFrame(desired))
+    actual, desired = getattr(npg.groupby(data, by, **options), func)(), pl.DataFrame(desired)
+    assert actual.schema == desired.schema
+    # (python objects are not equal to ``assert_frame_equal``)
+    assert actual.to_dict(as_series=False) == desired.to_dict(as_series=False)
 
 
 # the value columns numpy does not hold as they are, two rows of one group and one of another

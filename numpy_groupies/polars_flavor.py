@@ -87,12 +87,13 @@ def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     return KeyColumn(name, codes, restore=restore, missing=-1)
 
 
-def _restore_objects(uniques: npt.NDArray[Any]) -> pl.Series:
+def _restore_objects(uniques: npt.NDArray[Any]) -> pl.Series | npt.NDArray[np.object_]:
     """The keys among objects as polars reads them: a missing one, a nan among strings as well, is its null."""
     keys = uniques.astype(object)
     keys[find_missing_labeled(uniques)] = None
-    # (the first object tells polars the dtype, and a None tells none)
-    return pl.Series(keys.tolist(), dtype=pl.Series(keys[keys != None]).dtype)
+    # (the first object tells polars the dtype, and a None in front of strings tells none)
+    is_text = all(key is None or isinstance(key, str) for key in keys)
+    return pl.Series(keys.tolist(), dtype=pl.String) if is_text else keys
 
 
 def read_values(column: pl.Series, func: str) -> ValueColumn:

@@ -335,6 +335,21 @@ _KEYS_ARE_LABELS = [
     ),
     pytest.param({"k": np.zeros(0, dtype=int)}, {"label": False}, "size", {"k": [], "size": []}, id="no rows"),
 ]
+
+
+class _DataArray:
+    """A column of a library other than pandas: it has an index to reset, and none to compare."""
+
+    def __len__(self):
+        return 3
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array([1, 2, 4])
+
+    def reset_index(self):
+        return self
+
+
 # the rows are counted without a look into a column nobody asked for (lists of different lengths make no array), and a
 # scalar stands for every row
 _OTHER_COLUMNS = [
@@ -345,6 +360,7 @@ _OTHER_COLUMNS = [
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "mean", {"k": [0, 1], "x": [2.5, 2.5]}, id="mean of a scalar"),
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "count", {"k": [0, 1], "x": [1, 2]}, id="count of a scalar"),
     pytest.param({"k": [0, 1, 1], "x": None}, {}, "count", {"k": [0, 1], "x": [0, 0]}, id="count of None"),
+    pytest.param({"k": [0, 1, 1], "x": _DataArray()}, {}, "sum", {"k": [0, 1], "x": [1, 6]}, id="column of another library"),
 ]
 # a list is read as a list of keys is, and the masked strings of a result of the groupby are missing ones
 _MISSING_STRINGS = [
