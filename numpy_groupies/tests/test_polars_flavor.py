@@ -152,11 +152,12 @@ def test_groupby_takes_integer_keys_as_labels(frame):
     ("func", "columns"),
     [
         pytest.param("sum", ["num", "fkey", "inull", "flag", "x", "i", "nullable"], id="sum"),
+        pytest.param("max", ["num", "name", "fkey", "day", "inull", "flag", "x", "i", "nullable", "word"], id="max"),
         pytest.param("first", ["num", "name", "fkey", "cat", "day", "inull", "flag", "x", "i", "nullable", "word"], id="first"),
     ],
 )
 def test_groupby_all_columns(frame, func, columns):
-    """Without a selection: every numeric column, and for ``first`` every column."""
+    """Without a selection: every numeric column, for ``first`` every column, for ``max`` every one but the categories."""
     actual = getattr(frame.drop("price", "wide").npg.groupby("num"), func)()
     assert actual.columns == columns
 

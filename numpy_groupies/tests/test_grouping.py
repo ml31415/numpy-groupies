@@ -1,5 +1,6 @@
 """The groupby over named columns, without a dataframe library: a mapping of arrays."""
 
+import datetime
 import re
 import subprocess
 import sys
@@ -362,6 +363,30 @@ _OTHER_COLUMNS = [
     pytest.param({"k": [0, 1, 1], "x": None}, {}, "count", {"k": [0, 1], "x": [0, 0]}, id="count of None"),
     pytest.param({"k": [0, 1, 1], "x": _DataArray()}, {}, "sum", {"k": [0, 1], "x": [1, 6]}, id="column of another library"),
 ]
+# without a selection min and max cover dates, durations, strings and flags, and leave out what they are not defined for
+_EXTREMES_OF_EVERY_COLUMN = [
+    pytest.param(
+        {
+            "k": [0, 0, 1],
+            "day": np.array(["2024-01-02", "2024-01-01", "NaT"], dtype="M8[D]"),
+            "wait": np.array([2, 1, 3], dtype="m8[s]"),
+            "word": ["b", "a", None],
+            "flag": [True, False, True],
+            "mixed": np.array([1, "a", None], dtype=object),
+            "raw": np.array([b"a", b"b", b"c"]),
+        },
+        {},
+        "min",
+        {
+            "k": [0, 1],
+            "day": [datetime.date(2024, 1, 1), None],
+            "wait": [datetime.timedelta(seconds=1), datetime.timedelta(seconds=3)],
+            "word": ["a", None],
+            "flag": [False, True],
+        },
+        id="min of every column",
+    ),
+]
 # a list is read as a list of keys is, and the masked strings of a result of the groupby are missing ones
 _MISSING_STRINGS = [
     pytest.param(
@@ -378,7 +403,8 @@ _MISSING_STRINGS = [
 
 
 @pytest.mark.parametrize(
-    ("data", "options", "func", "desired"), [*_MISSING_IS_ONE_GROUP, *_KEYS_ARE_LABELS, *_OTHER_COLUMNS, *_MISSING_STRINGS]
+    ("data", "options", "func", "desired"),
+    [*_MISSING_IS_ONE_GROUP, *_KEYS_ARE_LABELS, *_OTHER_COLUMNS, *_EXTREMES_OF_EVERY_COLUMN, *_MISSING_STRINGS],
 )
 def test_groupby_by_hand(data, options, func, desired):
     actual = getattr(npg.groupby(data, "k", **options), func)()
