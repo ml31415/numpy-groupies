@@ -546,14 +546,16 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         # the length every column has, as the columns of a frame have one; one without rows does not count: a scalar
         # stands for every row, and what ``aggregate`` does not take is refused where the column is asked for
         n_rows = None
-        for column in self._data.values():
+        # (read once: a mapping may load a column whenever it is asked for one, as ``np.load`` does)
+        columns = list(self._data.values())
+        for column in columns:
             length = _count_column_rows(column)
             if n_rows is None:
                 n_rows = length
             elif length is not None and length != n_rows:
                 raise ValueError(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))
         # the index of a pandas ``Series`` compares itself with another one; ``index`` of a list is a method
-        indexes = [column.index for column in self._data.values() if hasattr(getattr(column, "index", None), "equals")]
+        indexes = [column.index for column in columns if hasattr(getattr(column, "index", None), "equals")]
         if not all(indexes[0].equals(index) for index in indexes[1:]):
             raise ValueError(GROUPBY_SERIES_INDEXES_DIFFER)
         return n_rows
