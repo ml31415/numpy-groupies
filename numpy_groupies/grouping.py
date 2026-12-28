@@ -10,6 +10,7 @@ binds (``bind_groupby``, ``GroupingFunctions``).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence, Sized
 from collections.abc import Set as AbstractSet
 from typing import Any, Generic, NamedTuple, Self, TypeVar
@@ -37,6 +38,7 @@ from numpy_groupies.validation import (
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_RESULT_NAME_TAKEN,
     GROUPBY_TYPE_UNKNOWN,
+    INT64_MAX,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NONE,
     LABEL_KEYS_NOT_LABELS,
@@ -272,12 +274,13 @@ def label_keys(
     if n_rows is None:
         n_rows = len(keys[0].values)
     labeled, is_taken = _label_each_key(functions, keys, n_rows, sort=sort, dropna=dropna, label=label)
+    earlier: dict[int, npt.NDArray[np.int64]] = {}
     if len(keys) == 1:
         combined, uniques, has_dropped = labeled[0]
         n_combinations = len(uniques)
         is_dense = not is_taken[0]
     else:
-        combined, n_combinations, has_dropped = _combine_keys(labeled)
+        combined, n_combinations, has_dropped, earlier = _combine_keys(functions, labeled, is_grid=label is False)
         is_dense = False
 
     size = n_combinations + has_dropped
@@ -296,7 +299,7 @@ def label_keys(
         ids = np.arange(n_combinations, dtype=np.intp) if take is None else take
     else:
         group_idx, ids, size, take = _label_combinations(functions, combined, n_combinations, has_dropped, sort)
-    return Grouping(group_idx, size, take, _decode_group_keys(keys, labeled, ids), names)
+    return Grouping(group_idx, size, take, _decode_group_keys(keys, labeled, ids, earlier), names)
 
 
 def _label_each_key(
@@ -320,7 +323,7 @@ def _label_each_key(
         if span is not None:
             # (in native byte order, as ``to_labels`` answers the keys it labels)
             values = cast_into_native_order(key.values)
-            labeled.append((_as_labels(values), np.arange(span).astype(values.dtype), False))
+            labeled.append((_as_labels(values), np.arange(span).astype(values.dtype, copy=False), False))
         elif label is False:
             raise ValueError(LABEL_KEYS_NOT_LABELS)
         else:
@@ -328,18 +331,38 @@ def _label_each_key(
     return labeled, is_taken
 
 
-def _combine_keys(labeled: list[_LabeledKey]) -> tuple[npt.NDArray[np.int64], int, bool]:
+def _combine_keys(
+    functions: GroupingFunctions, labeled: list[_LabeledKey], *, is_grid: bool
+) -> tuple[npt.NDArray[np.int64], int, bool, dict[int, npt.NDArray[np.int64]]]:
     """The ids of the combinations of the labels of the keys (ordered by the keys, the first most significant),
-    the number of the ids, and whether rows are dropped: they have the id ``n_combinations``.  Of keys taken as
-    labels as they are, every label up to the largest is a digit, so the ids are the grid ``label=False`` asks for."""
-    # the labels of a key are below its uniques and its label of the dropped rows, the radix of its digit
-    radices = [len(uniques) + dropped for _, uniques, dropped in labeled]
-    combined, n_combinations = combine_dense_labels([labels for labels, _, _ in labeled], radices)
+    the number of the ids, whether rows are dropped - they have the id ``n_combinations`` - and the ids of the earlier
+    keys, by the position of the key before which these were labeled.
+
+    Of keys taken as labels as they are, every label up to the largest is a digit, so the ids are the grid ``label=False``
+    asks for (``is_grid``).  Where an int64 does not count the ids of the keys so far with the next key, the combinations
+    that occur are labeled and are the first digit from there on; the grid is refused then.
+
+    Example: with four keys of 100000 labels each, the ids of the first three are labeled before the fourth.
+    """
+    earlier: dict[int, npt.NDArray[np.int64]] = {}
+    digits: list[npt.NDArray[Any]] = []
+    radices: list[int] = []
+    for position, (labels, uniques, dropped) in enumerate(labeled):
+        # the labels of a key are below its uniques and its label of the dropped rows, the radix of its digit
+        radix = len(uniques) + dropped
+        if not is_grid and math.prod(radices) * radix > INT64_MAX:
+            so_far, earlier[position] = functions.to_labels(
+                combine_dense_labels(digits, radices)[0], sort=True, return_uniques=True
+            )
+            digits, radices = [so_far], [len(earlier[position])]
+        digits.append(labels)
+        radices.append(radix)
+    combined, n_combinations = combine_dense_labels(digits, radices)
     # a row is dropped where one of its keys is: the label of that key is the one after its uniques
     dropped_rows = [labels == len(uniques) for labels, uniques, dropped in labeled if dropped]
     if dropped_rows:
         combined[np.logical_or.reduce(dropped_rows)] = n_combinations
-    return combined, n_combinations, bool(dropped_rows)
+    return combined, n_combinations, bool(dropped_rows), earlier
 
 
 def _label_combinations(
@@ -356,14 +379,22 @@ def _label_combinations(
     return group_idx, np.delete(ids, dropped_label), size, take
 
 
-def _decode_group_keys(keys: Sequence[KeyColumn], labeled: list[_LabeledKey], ids: npt.NDArray[Any]) -> list[Any]:
+def _decode_group_keys(
+    keys: Sequence[KeyColumn],
+    labeled: list[_LabeledKey],
+    ids: npt.NDArray[Any],
+    earlier: Mapping[int, npt.NDArray[np.int64]],
+) -> list[Any]:
     """The keys of the groups, one array per key column, from the ids of their combinations: a digit of an id per
-    key, of its uniques and its label of the dropped rows; the last key the least significant."""
+    key, of its uniques and its label of the dropped rows; the last key the least significant.  ``earlier`` holds the
+    ids of the keys before a position, where these were labeled (``_combine_keys``)."""
     group_keys: list[Any] = []
     for position in reversed(range(len(keys))):
         key, (_, uniques, dropped) = keys[position], labeled[position]
         # (what the other keys leave is the digit of the first one)
         ids, codes = np.divmod(ids, max(len(uniques) + dropped, 1)) if position else (ids, ids)
+        if position in earlier:
+            ids = earlier[position][ids]
         key_uniques = uniques[codes] if len(uniques) else uniques
         group_keys.append(key_uniques if key.restore is None else key.restore(key_uniques))
     return group_keys[::-1]
@@ -461,7 +492,8 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
     def build_result(
         self, grouping: Grouping, names: list[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> dict[Hashable, Any]:
-        return dict(zip(names, [*grouping.keys, *columns]))
+        # (the keys are kept for the next result, and the caller may write into this one)
+        return dict(zip(names, [keys.copy() for keys in grouping.keys] + columns))
 
 
 # the functions of the groupby: the plain form and the nan form
@@ -737,6 +769,16 @@ class GroupBy(Generic[TResult]):
         return self.agg("quantile", skipna=skipna, q=q)
 
 
+def _find_library(data: Any) -> str | None:
+    """The library of a data frame or a series, of a class of the caller's own over them as well: ``"pandas"`` of a
+    ``GeoDataFrame``; None for everything else (a ``pd.Index`` has no columns)."""
+    for base in type(data).__mro__:
+        library = base.__module__.partition(".")[0]
+        if library in ("pandas", "polars") and base.__name__ in ("DataFrame", "Series"):
+            return library
+    return None
+
+
 # the functions the package binds (``bind_groupby``): the accessors of pandas and polars group with them, registered
 # with the import of their flavor, which knows no implementation
 _PACKAGE_FUNCTIONS: list[GroupingFunctions] = []
@@ -763,7 +805,9 @@ def bind_groupby(aggregate: Callable[..., Any], to_labels: Callable[..., Any]) -
         ``sort`` orders the groups by their keys, ``dropna`` leaves rows with a missing key out, ``skipna``
         picks the nan forms (``nansum``).  ``label``: see ``label_keys``.
         """
-        library = type(data).__module__.partition(".")[0]
+        if isinstance(data, Mapping):
+            return GroupBy(MappingFrame(data), by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
+        library = _find_library(data)
         if library == "pandas":
             from numpy_groupies import pandas_flavor  # noqa: PLC0415 - optional dependency
 
@@ -772,10 +816,10 @@ def bind_groupby(aggregate: Callable[..., Any], to_labels: Callable[..., Any]) -
             from numpy_groupies import polars_flavor  # noqa: PLC0415 - optional dependency
 
             return polars_flavor.groupby(data, by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
-        if isinstance(data, Mapping):
-            return GroupBy(MappingFrame(data), by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
         raise TypeError(GROUPBY_TYPE_UNKNOWN.format(type_name=type(data).__name__))
 
+    # (python names it in its own errors: an unknown keyword)
+    groupby.__qualname__ = groupby.__name__
     return groupby
 
 

@@ -12,9 +12,9 @@ import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
     GROUPBY_KEY_NOT_TAKEN,
-    GROUPBY_POLARS_NOT_EAGER,
     GROUPBY_POLARS_UNIT_NOT_HELD,
     GROUPBY_RESULT_NAME_TAKEN,
+    GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
 )
 
@@ -200,15 +200,40 @@ ORDERS = pl.DataFrame({"x": [5, 10], "k": [0, 1]})
             {"key_0": ["b", None], "x": [5, 10]},
             id="strings and nan",
         ),
+        # python objects are labeled as the ones of an array
+        pytest.param(
+            ORDERS["x"],
+            pl.Series("o", ["b", "a"], dtype=pl.Object),
+            {},
+            "sum",
+            {"o": ["a", "b"], "x": [10, 5]},
+            id="python objects",
+        ),
     ],
 )
 def test_groupby_key_by_hand(data, by, options, func, desired):
     assert getattr(npg.groupby(data, by, **options), func)().to_dict(as_series=False) == desired
 
 
+class _OwnFrame(pl.DataFrame):
+    """A class of the caller's own over the one of polars."""
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(pl.Series([2.5, 1.0, 2.5]).cast(pl.Decimal(10, 2)), id="decimals"),
+        pytest.param(pl.Series([2**70, 1, 2**70], dtype=pl.Int128), id="integers of 128 bits"),
+    ],
+)
+def test_groupby_key_keeps_dtype(keys):
+    data = _OwnFrame({"k": keys, "x": [1, 2, 4]})
+    pl_testing.assert_frame_equal(npg.groupby(data, "k").sum(), pl.DataFrame(data).group_by("k").sum().sort("k"))
+
+
 # a frame that is not collected
 _FRAME_REFUSED = [
-    pytest.param(ORDERS.lazy(), "k", "sum", TypeError, GROUPBY_POLARS_NOT_EAGER.format(type_name="LazyFrame"), id="LazyFrame")
+    pytest.param(ORDERS.lazy(), "k", "sum", TypeError, GROUPBY_TYPE_UNKNOWN.format(type_name="LazyFrame"), id="LazyFrame")
 ]
 # a tuple, which polars reads as several names and pandas as one
 _KEYS_REFUSED = [

@@ -12,6 +12,7 @@ from numpy_groupies.validation import (
     GROUPBY_KEY_NAME_AMBIGUOUS,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
+    GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
     VALUES_NOT_ORDERED,
@@ -249,6 +250,9 @@ _LEVELS = [
     pytest.param(ORDERS, ["day", "order"], id="column and level"),
     pytest.param(AMOUNT.set_axis(BY_CHANNEL_AND_DAY), ["day", "channel"], id="levels of a MultiIndex"),
 ]
+# more combinations than an int64 counts, a missing key among them
+WIDE = pd.DataFrame({f"k{column}": [1000, 0, column, 1000] for column in range(9)}).assign(flaw=[2.5, None, 1.5, 2.5], x=1)
+_MANY_KEYS = [pytest.param(WIDE, [*WIDE.columns[:8], "flaw", "k8"], id="many keys")]
 
 
 @pytest.mark.parametrize(
@@ -259,7 +263,7 @@ _LEVELS = [
         pytest.param({"dropna": False}, id="missing kept"),
     ],
 )
-@pytest.mark.parametrize(("data", "by"), [*_SERIES_KEYS, *_KEYS_NAMED_AS_A_COLUMN, *_POSITIONAL_KEYS, *_LEVELS])
+@pytest.mark.parametrize(("data", "by"), [*_SERIES_KEYS, *_KEYS_NAMED_AS_A_COLUMN, *_POSITIONAL_KEYS, *_LEVELS, *_MANY_KEYS])
 def test_groupby_key_forms_match_pandas(data, by, options):
     actual = npg.groupby(data, by, **options).first()
     desired = data.groupby(by, observed=True, **options).first()
@@ -318,6 +322,10 @@ _KEYS_REFUSED_HERE = [
     ),
     pytest.param(SMALL, str.lower, {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(str.lower)), id="callable"),
 ]
+# data without columns
+_DATA_REFUSED = [
+    pytest.param(pd.Index([1, 2]), "k", {}, TypeError, GROUPBY_TYPE_UNKNOWN.format(type_name="Index"), id="data of an Index"),
+]
 # label=False takes integers from zero on, whatever the dtype of the other keys
 _KEYS_NO_LABELS = [
     pytest.param(SMALL, pd.array(keys, dtype=dtype), {"label": False}, ValueError, LABEL_KEYS_NOT_LABELS, id=f"{dtype} of {keys}")
@@ -332,7 +340,7 @@ _KEYS_NO_LABELS = [
 
 
 @pytest.mark.parametrize(
-    ("data", "by", "options", "error", "message"), [*_KEYS_PANDAS_REFUSES, *_KEYS_REFUSED_HERE, *_KEYS_NO_LABELS]
+    ("data", "by", "options", "error", "message"), [*_KEYS_PANDAS_REFUSES, *_KEYS_REFUSED_HERE, *_KEYS_NO_LABELS, *_DATA_REFUSED]
 )
 def test_groupby_refuses_key(data, by, options, error, message):
     with pytest.raises(error, match=re.escape(message)):

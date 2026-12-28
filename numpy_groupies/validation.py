@@ -211,6 +211,7 @@ DTYPE_NOT_NATIVE_ORDER = (
 # the arguments of the quantile and the percentile
 QUANTILE_OUT_OF_RANGE = "Quantiles must be in the range [0, 1]"
 PERCENTILE_OUT_OF_RANGE = "Percentiles must be in the range [0, 100]"
+QUANTILE_NOT_A_NUMBER = "{func}: q must be a single real number, got {q!r}"
 QUANTILE_METHOD_UNKNOWN = "unknown interpolation method '{method}' - use one of {known}"
 # the fraction of ``interpolate_ticks``, compiled too
 INTERPOLATION_FRACTION_OUT_OF_RANGE = "the fraction of the way between two neighbours must be in the range [0, 1]"
@@ -391,12 +392,14 @@ GROUPBY_COLUMNS_NESTED = (
     "groupby: columns of a MultiIndex are not taken; flatten them first (data.columns = data.columns.to_flat_index())."
 )
 GROUPBY_FUNCTION_UNKNOWN = "groupby: unknown function {func!r}; known are {known}."
-GROUPBY_TYPE_UNKNOWN = "groupby: no grouping of a {type_name}; a mapping of arrays, a pandas or a polars object is."
+GROUPBY_TYPE_UNKNOWN = (
+    "groupby: no grouping of the type {type_name}; a mapping of arrays, a DataFrame or a Series of pandas or polars is "
+    "(collect a LazyFrame first)."
+)
 GROUPBY_POLARS_UNIT_NOT_HELD = (
     "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
     "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
 )
-GROUPBY_POLARS_NOT_EAGER = "groupby: no grouping of a polars {type_name}; collect it into a DataFrame first."
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
 AGG_FUNCTION_NOT_NAMED = "agg: the function is given by its name, or a dict of the names by column."
 
@@ -1403,9 +1406,17 @@ def check_integers_fit_dtype(values: Iterable[SupportsInt], dtype: npt.DTypeLike
 
 
 def check_quantile_arguments(func: str, q: Any, method: Any) -> None:
-    """Refuse a quantile outside [0, 1], a percentile outside [0, 100], or an unknown method."""
+    """Refuse what is no single real number (a list, a string, None), a quantile outside [0, 1], a percentile outside
+    [0, 100], or an unknown method."""
     is_percentile = func.removeprefix("nan") == "percentile"
-    if not 0.0 <= q <= (100.0 if is_percentile else 1.0):
+    try:
+        # (an array without a dimension is a number)
+        if getattr(q, "shape", ()) != ():
+            raise TypeError
+        is_within = 0.0 <= q <= (100.0 if is_percentile else 1.0)
+    except TypeError:
+        raise TypeError(QUANTILE_NOT_A_NUMBER.format(func=func, q=q)) from None
+    if not is_within:
         raise ValueError(PERCENTILE_OUT_OF_RANGE if is_percentile else QUANTILE_OUT_OF_RANGE)
     if method not in QUANTILE_METHODS:
         raise ValueError(QUANTILE_METHOD_UNKNOWN.format(method=method, known=sorted(QUANTILE_METHODS)))

@@ -39,15 +39,19 @@ polars is no dependency either (`numpy-groupies[polars]` installs the two togeth
 as well, with these differences:
 
 - **A `null` is a nan.** The values are handed to `aggregate` as numpy arrays, which know one missing value.
-  `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls and lets the
-  nans through. An integer column with nulls is computed as `float64`, and a group without a value answers a nan and not
-  a null. A null string is skipped as the missing strings of pandas are, and a group without a string answers a null.
+  `skipna=True` skips both and `skipna=False` lets both poison the group - polars itself skips the nulls, and the nans
+  in its `min` and `max` alone. Numbers with nulls are computed as `float64`, and a group of them without a value
+  answers a nan and not a null. A null string is skipped as the missing strings of pandas are, and a group without a
+  string answers a null, as one without a date does.
+- **A nan key is a missing key**, as a null is: polars has a group for each of the two. Its rows are left out, and with
+  `dropna=False` the nans and the nulls are one group, its key the null (the nan in a column without a null).
+- **`quantile` interpolates** between two values, as pandas does; the default of polars is the nearest one.
 - **The groups are sorted by their keys** unless `sort=False` asks for the order of their first appearance (the
   `maintain_order=True` of polars). The rows of a null key are left out; `dropna=False` keeps them as the last group.
 - **No `LazyFrame` and no expressions.** The functions are given by their names; collect a lazy frame first.
-- **The key columns.** Numbers and booleans without a null are read as they are, without a copy - integers from zero on
-  are group labels already. Every other key column (strings, categories, dates, columns with a null) is labeled through
-  the ranks polars gives its values.
+- **The key columns.** Numbers and booleans without a null are read as they are, numbers in one chunk without a copy -
+  integers from zero on are group labels already. Every other key column (strings, categories, dates, decimals, columns
+  with a null) is labeled through the ranks polars gives its values, a column of python objects as an array of them.
 - **Keys that are an array of dates or durations** have a unit polars has as well: days, `ms`, `us` or `ns` for dates,
   `ms`, `us` or `ns` for durations. Any other (`datetime64[s]`) is refused; `keys.astype("M8[ms]")` converts dates,
   `keys.astype("m8[ms]")` durations.
@@ -121,10 +125,11 @@ default (`None`, nan, NaT, `NA`), and refused in its words (`[1, "1"]`, a masked
 The labeling of the keys is the larger part of the time of a groupby, so it is done only where it is needed, and once:
 
 - Nothing is labeled before the first answer is asked for (the selection `g["x"]` included), and the labels are kept:
-  hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew.
+  hold on to `g` and every further answer reuses them. A new `df.npg.groupby(...)` labels anew. The data are read when
+  they are needed: a key column changed before the first answer is seen, afterwards only the values are read again.
 - Integer and boolean keys from zero on are group labels already and are taken as they are - the categorical columns of
   pandas through their codes. The labels no row has are left out of the answer. Several such keys are combined without a
-  labeling as long as their combinations are not far more than the rows.
+  labeling as long as their combinations are not far more than the rows; beyond that the combinations are labeled.
 - Everything else is labeled by `to_labels`: floats, datetimes, negative or far apart integers, and the keys with a
   missing value.
 - `label=True` labels in any case. `label=False` never does: the keys are group labels already, as the `group_idx` of
@@ -162,7 +167,13 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64`
   with nans, and the answer is of a numpy dtype.
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and
-  no `transform`; `aggregate` with the labels of `g.grouping.group_idx` does what they would.
+  no `transform`; [`aggregate` with the labels of the groupby](#functions-of-your-own) does what they would.
+- **Not there:** the arguments `numeric_only`, `min_count`, `interpolation` (`g.agg("quantile", q=0.3, method="lower")`)
+  and `dropna` of `nunique` (`skipna=False` counts a missing string); `groups`, `indices`, `get_group`, `len(g)` and the
+  iteration over the groups (`g.grouping` has the labels and the keys); `skew`, `cumsum`, `head`, `shift` and their
+  like, which `aggregate` partly has; a column as an attribute (`g.x`), or several as an `Index` (`g[list(columns)]`).
+  The options of a reduction are keywords: `g.std(ddof=0)`.
+- **`sum`, `any` and `all` of strings are refused**; pandas concatenates them, and an empty string is false.
 - **A keyword of `agg` goes to the functions that take it.** `g.agg({"x": "std", "y": "sum"}, ddof=0)` computes the
   `std` with `ddof=0` and the `sum` without it (pandas hands the keywords of a dict to none of its functions); a keyword
   that none of the functions takes is a `TypeError`, named by the functions as written (`sum takes no argument 'ddof'`),
@@ -183,6 +194,21 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
   key of two beyond 2**53. With `dropna=False` the index is of dtype `object`, the nan beside the integers.
 - **The columns are named by their labels.** A frame with `MultiIndex` columns is refused (flatten them:
   `df.columns = df.columns.to_flat_index()`), and a column named by a date is not found by its string.
+
+## Functions of your own
+
+`g.grouping` has what `aggregate` needs: `group_idx`, the label of every row, and `size`, the number of the labels. They
+are not the positions of the groups: a label may have no row, the rows of a missing key have one as well, and with
+`sort=False` the groups have another order. `select` picks the groups out of a result by label, in the order of `keys`:
+
+```python
+labels = g.grouping
+by_label = npg.aggregate(labels.group_idx, df["value"].to_numpy(), func=np.ptp, size=labels.size)
+pd.Series(labels.select(by_label), index=labels.keys[0])
+```
+
+`by_label[labels.group_idx]` has the result of its group for every row, as `transform` does; a row of a missing key has
+the one of such rows, where pandas has a nan.
 
 ## Speed
 

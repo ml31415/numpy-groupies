@@ -31,8 +31,8 @@ from numpy_groupies.grouping import (
     read_package_functions,
     read_positional_keys,
 )
-from numpy_groupies.labeling import find_missing_labeled
-from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER, GROUPBY_POLARS_UNIT_NOT_HELD
+from numpy_groupies.labeling import find_missing_labeled, read_labeled_values
+from numpy_groupies.validation import GROUPBY_POLARS_UNIT_NOT_HELD
 
 __all__ = ["PolarsFrame", "groupby"]
 
@@ -42,19 +42,26 @@ _UNNAMED_VALUES = "value"
 _HELD_TIMES = frozenset(map(np.dtype, ("M8[D]", "M8[ms]", "M8[us]", "M8[ns]", "m8[ms]", "m8[us]", "m8[ns]")))
 
 
-def _is_plain_number(column: pl.Series) -> bool:
-    """Whether the column is one of numbers or booleans without a null: numpy reads those as they are."""
-    return bool((column.dtype.is_numeric() or column.dtype == pl.Boolean) and column.null_count() == 0)
+# the numbers numpy has no dtype for
+_NUMBERS_NOT_READ = (pl.Decimal, pl.Int128, pl.UInt128)
+
+
+def _is_number(dtype: pl.DataType) -> bool:
+    """Whether a dtype is one of the numbers and booleans numpy has: no decimal, no integer of 128 bits."""
+    return dtype.is_numeric() and not isinstance(dtype, _NUMBERS_NOT_READ) or isinstance(dtype, pl.Boolean)
 
 
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     """The key column of a polars one.
 
-    Numbers without a null are the keys as they are.  Every other column is labeled by the dense ranks
-    of its values; a null, and the nan of a float column, are the missing key (code -1).
+    Numbers without a null are the keys as they are, and python objects are labeled as the ones of numpy.  Every other
+    column is labeled by the dense ranks of its values; a null, and the nan of a float column, are the missing key
+    (code -1).
     """
-    if _is_plain_number(keys):
+    if _is_number(keys.dtype) and keys.null_count() == 0:
         return KeyColumn(name, keys.to_numpy())
+    if keys.dtype == pl.Object:
+        return KeyColumn(name, read_labeled_values(keys), restore=_restore_objects)
     ranks = keys.rank("dense") - 1
     present = keys.drop_nulls()
     if keys.dtype.is_float():
@@ -158,8 +165,6 @@ def groupby(
     list of them; ``functions`` are the ones of the implementation it computes with.  See
     :func:`numpy_groupies.groupby`.
     """
-    if not isinstance(data, (pl.DataFrame, pl.Series)):
-        raise TypeError(GROUPBY_POLARS_NOT_EAGER.format(type_name=type(data).__name__))
     is_series = isinstance(data, pl.Series)
     return GroupBy(
         PolarsFrame(data),

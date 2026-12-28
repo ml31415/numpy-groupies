@@ -21,6 +21,7 @@ from numpy_groupies.validation import (
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
     OBJECT_COLUMN_NOT_STRINGS,
+    QUANTILE_NOT_A_NUMBER,
     VALUES_NOT_1D,
 )
 
@@ -289,11 +290,8 @@ def test_groupby_refuses_bad_input():
         npg.groupby(DATA, "key").agg({"x": "sum", "i": "sum"}, ddof=0)
     with pytest.raises(TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))):
         npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
-    # more combinations of the keys than an int64 counts, 64 keys of two labels: refused by combine_labels, with
-    # label=False as well
+    # more combinations of the keys than an int64 counts, 64 keys of two labels: label=False asks for all of them
     keys = {f"k{column}": np.array([0, 1]) for column in range(64)}
-    with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
-        npg.groupby(keys, list(keys)).size()
     with pytest.raises(npg.OutOfRangeError, match=re.escape(COMBINED_LABELS_TOO_MANY)):
         npg.groupby(keys, list(keys), label=False).size()
 
@@ -402,10 +400,24 @@ _NAMES_TAKEN = [
     ]
 ]
 
+# the arguments of ``agg`` and the selection are checked before anything is computed
+_ARGUMENTS_REFUSED = [
+    pytest.param(TWO_ROWS, "k", options, aggregate, error, message, id=name)
+    for name, options, aggregate, error, message in [
+        (
+            "two quantiles",
+            {},
+            lambda grouped: grouped.quantile([0.25, 0.75]),
+            TypeError,
+            QUANTILE_NOT_A_NUMBER.format(func="quantile", q=[0.25, 0.75]),
+        ),
+    ]
+]
+
 
 @pytest.mark.parametrize(
     ("data", "by", "options", "aggregate", "error", "message"),
-    [*_KEYS_REFUSED_BY_EVERY_ACCESSOR, *_OTHER_LENGTHS, *_KEYS_NOT_TAKEN, *_NAMES_TAKEN],
+    [*_KEYS_REFUSED_BY_EVERY_ACCESSOR, *_OTHER_LENGTHS, *_KEYS_NOT_TAKEN, *_NAMES_TAKEN, *_ARGUMENTS_REFUSED],
 )
 def test_groupby_refuses(data, by, options, aggregate, error, message):
     with pytest.raises(error, match=re.escape(message)):
@@ -418,6 +430,30 @@ def test_groupby_refuses_na_of_pandas_in_mapping():
     data = {"key": [0, 0, 1], "word": np.array(["pear", pd.NA, "fig"], dtype=object)}
     with pytest.raises(TypeError, match=re.escape(OBJECT_COLUMN_NOT_STRINGS.format(type_name="NAType"))):
         npg.groupby(data, "key")["word"].first()
+
+
+def test_groupby_shares_nothing_with_the_caller():
+    """A result written into is not the next one."""
+    data = {"k": np.array([2.5, 1.5]), "x": np.array([1, 2])}
+    grouped = npg.groupby(data, "k")
+    grouped.sum()["k"][0] = 99
+    assert grouped.size()["k"].tolist() == [1.5, 2.5]
+
+
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize(
+    "keys",
+    [pytest.param([3.5, None, 1.5, 3.5], id="missing"), pytest.param([3, 1, 5, 3], id="labels without a row")],
+)
+def test_aggregate_with_the_labels_of_a_groupby(keys, sort):
+    """The recipe of docs/pandas.md for a function of the caller's own."""
+    data = {"k": np.array(keys, dtype=float if None in keys else int), "x": np.array([1, 2, 4, 8])}
+    grouped = npg.groupby(data, "k", sort=sort)
+    labels = grouped.grouping
+    by_label = npg.aggregate(labels.group_idx, data["x"], func=np.sum, size=labels.size)
+    desired = grouped["x"].sum()
+    np.testing.assert_array_equal(labels.select(by_label), desired["x"])
+    np.testing.assert_array_equal(labels.keys[0], desired["k"])
 
 
 def test_aliases():
