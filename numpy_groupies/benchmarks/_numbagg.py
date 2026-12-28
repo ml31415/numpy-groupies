@@ -46,8 +46,7 @@ def aggregate(group_idx, a, func="sum", ddof=0):
         # the count of the labels, none of which is a nan
         return numbagg.group_nancount(group_idx, group_idx)
     if name == "nanall":
-        # a group of nans alone is not true
-        return (numbagg.group_nanall(a, group_idx) != 0) & (numbagg.group_nancount(a, group_idx) > 0)
+        return numbagg.group_nanall(a, group_idx) != 0
     if name in ("nanargmin", "nanargmax"):
         # a group of nans alone: a nan to numbagg, the fill to the package
         positions = funcs[name](a, group_idx)

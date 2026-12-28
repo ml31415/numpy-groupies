@@ -96,8 +96,7 @@ _NAN_EXPRESSIONS: dict[str, pl.Expr] = {
     "kurt": _KEPT.kurtosis(),
     "first": _KEPT.first(),
     "last": _KEPT.last(),
-    # no truth of a group of nans alone
-    "all": (_KEPT != 0).all() & _VALUES.is_not_nan().any(),
+    "all": (_KEPT != 0).all(),
     "any": (_KEPT != 0).any(),
     "len": _VALUES.is_not_nan().sum(),
     "nunique": _KEPT.n_unique(),

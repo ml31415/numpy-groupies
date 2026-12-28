@@ -413,6 +413,9 @@ LARGE = pd.array([2**53 + 1, 2**53, None], dtype="Int64")
         pytest.param(LARGE, "count", {}, id="count of large integers"),
         # the group is decided without the missing value
         pytest.param(pd.array([5, None, 0], dtype="Int64"), "any", {"skipna": False}, id="any with a true value"),
+        # all of a group of missing values are true, there is none
+        pytest.param(pd.Series([None, None, 0.0]), "all", {}, id="all of missing values alone"),
+        pytest.param(pd.array([None, None, False], dtype="boolean"), "all", {}, id="all of missing flags alone"),
         # a nan of numpy is a true value, in an array of pandas as well
         pytest.param(pd.Series([0.0, None, 1.0]).array, "any", {"skipna": False}, id="any with a nan of numpy"),
     ],

@@ -294,6 +294,7 @@ _MISSING_FIRST = [
         pytest.param(ZONED, "count", True, EXPRESSIONS["count"], id="count of dates with a time zone"),
         pytest.param(LARGE, "count", True, EXPRESSIONS["count"], id="count of large integers"),
         pytest.param(FLAGS, "any", True, lambda c: c.any(), id="any that skips a null"),
+        pytest.param(pl.Series([None, None, False]), "all", True, lambda c: c.all(), id="all of nulls alone"),
     ],
 )
 def test_groupby_values_match_polars(compose, values, func, skipna, expression):

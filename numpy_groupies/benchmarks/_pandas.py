@@ -114,11 +114,11 @@ def _reduce(
     if plain in ("var", "std"):
         return getattr(_group(group_idx, a), plain)(ddof=ddof, skipna=is_nan_version)
     if plain == "all" and is_nan_version:
-        # the smallest flag of a group is its ``all``; a group of nans alone
-        # has none and is not true
+        # a group is false where its smallest flag is; a group of nans alone
+        # has none and is true
         truth = (a != 0).astype(np.float64)
         truth[np.isnan(a)] = np.nan
-        return _group(group_idx, truth).min() == 1.0
+        return _group(group_idx, truth).min() != 0.0
     if plain in _SKIPNA_REDUCTIONS:
         return getattr(_group(group_idx, a), plain)(skipna=is_nan_version)
     if plain == "len":

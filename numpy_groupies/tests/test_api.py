@@ -143,9 +143,9 @@ def test_default_fill_value_of_float16_result(impl, func):
         # the counts and the flags
         ("len", "int64", 0),
         ("nunique", "int64", 0),
-        ("all", "bool", False),
+        ("all", "bool", True),
         ("any", "bool", False),
-        ("allnan", "bool", False),
+        ("allnan", "bool", True),
         ("anynan", "bool", False),
         # the sums and the products
         ("sum", "int64", 0),
@@ -217,7 +217,7 @@ def test_default_fill_value_of_float16_result(impl, func):
         ("nannunique", "int64", 0),
         ("nanargmin", "int64", -1),
         ("nanargmax", "int64", -1),
-        ("nanall", "bool", False),
+        ("nanall", "bool", True),
         ("nanany", "bool", False),
         ("nancumsum", "float64", 0),
         ("nancumprod", "float64", 1),
@@ -239,10 +239,44 @@ def test_default_fill_value_of_float16_result(impl, func):
 )
 def test_default_fill_value_table(func, dtype, desired):
     """The default fill of every function: a nan where the answer holds one,
-    else the neutral value of the operation (0 of a sum, 1 of a product, False of a flag)."""
+    else the neutral value of the operation (0 of a sum, 1 of a product, True of ``all``, False of ``any``)."""
     # comparing by repr because neither nan nor the empty sequence compare
     # equal to themselves
     assert repr(default_fill_value(func, dtype)) == repr(desired)
+
+
+# the functions numpy has a result of for no values, and numpy's own
+_NUMPY_OF_NO_VALUES = [
+    *(
+        pytest.param(name, getattr(np, name), id=name)
+        for name in [
+            *["sum", "prod", "mean", "median", "var", "std", "all", "any", "trapezoid"],
+            *["nansum", "nanprod", "nanmean", "nanmedian", "nanvar", "nanstd"],
+        ]
+    ),
+    pytest.param("nanall", np.all, id="nanall"),
+    pytest.param("nanany", np.any, id="nanany"),
+    pytest.param("allnan", lambda values: np.isnan(values).all(), id="allnan"),
+    pytest.param("anynan", lambda values: np.isnan(values).any(), id="anynan"),
+]
+_FUNCTIONS_OF_DATES = frozenset({"all", "any", "nanall", "nanany", "allnan", "anynan"})
+
+
+@numpy_dtypes_not_purepy
+@deselect_when(
+    lambda func, dtype: dtype == "M8[s]" and func not in _FUNCTIONS_OF_DATES, reason="numpy computes nothing of dates here"
+)
+@pytest.mark.parametrize("dtype", [float, "M8[s]"], ids=["floats", "dates"])
+@pytest.mark.parametrize(["func", "numpy_function"], _NUMPY_OF_NO_VALUES)
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_group_without_a_value_has_result_of_numpy(impl, func, numpy_function, dtype):
+    """The group 1 has no row, and the group 2 a missing value alone, which the nan forms leave out."""
+    a = np.array([1, 0, "NaT" if dtype == "M8[s]" else np.nan], dtype=dtype)
+    actual = impl.aggregate(np.array([0, 0, 2]), a, func=func, size=3)
+    desired = numpy_function(a[:0])
+    np.testing.assert_equal(actual[1], desired)
+    if func.startswith("nan"):
+        np.testing.assert_equal(actual[2], desired)
 
 
 def test_every_function_of_registry_has_default():

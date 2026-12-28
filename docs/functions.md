@@ -244,9 +244,9 @@ Always return booleans. Their treatment of NaN differs from the above.
 
 | Function | Result |
 | -------- | ------ |
-| `all`    | `True` if all items are truthy. Note that `np.all(nan)` is `True`: NaN is truthy, and so is the NaT of dates and durations, as numpy reads it. The zero duration and the epoch date are the false values of temporal input. (alias: `and`) |
+| `all`    | `True` if all items are truthy, and of a group without an item. Note that `np.all(nan)` is `True`: NaN is truthy, and so is the NaT of dates and durations, as numpy reads it. The zero duration and the epoch date are the false values of temporal input. (alias: `and`) |
 | `any`    | `True` if any item is truthy - a NaN and a NaT among them, as for `all`. (alias: `or`) |
-| `allnan` | `True` if all items are NaN. |
+| `allnan` | `True` if all items are NaN, and of a group without an item. |
 | `anynan` | `True` if any item is NaN. |
 
 ### Cumulative and sorting
@@ -299,24 +299,26 @@ rules: [conventions.md](conventions.md#custom-callables).
 
 ## Fill values
 
-Groups without any item are filled with `fill_value`. By default this matches what the corresponding NumPy function
-returns for empty input:
+Groups without any item are filled with `fill_value`, and in the `nan` forms the groups of missing values alone. By
+default this is what the corresponding NumPy function returns for an empty array of the values (`np.sum([])`,
+`np.all([])`). Where NumPy raises (`np.max([])`, `np.argmax([])`) or has no such function (`first`, `mode`, `skew`), it
+is the missing value of the result: a `nan`, for dates and durations the `NaT`, for strings the empty string, and `-1`
+for a position; integers and flags have none and hold a `0` and a `False`.
 
 | Functions                                              | Default fill value |
 | ------------------------------------------------------ | ------------------ |
 | `sum`, `len`, `nunique`, `sumofsquares` (and `nan`-forms) | `0`                |
 | `prod` (and `nanprod`)                                 | `1`                |
-| `all`, `any`, `allnan`, `anynan`                       | `False`            |
+| `all`, `nanall`, `allnan`                              | `True`             |
+| `any`, `nanany`, `anynan`                              | `False`            |
 | `mean`, `median`, `var`, `std`, `skew`, `kurt` (and `nan`-forms) | `nan`    |
 | `quantile`, `percentile` (and `nan`-forms)             | `nan`              |
-| `min`, `max`, `first`, `last` (and `nan`-forms)        | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
+| `min`, `max`, `first`, `last` (and `nan`-forms), `mode`, `topk` | `nan`, `0` where the output is an integer type, which cannot hold `nan` |
 | `cummin`, `cummax` (and `nan`-forms)                   | as `min` and `max` (`NaT` for dates and durations), for the rows of a skipped label and the rows of the `nan`-forms before the first value of a group that is not NaN |
 | `argmax`, `argmin` (and `nan`-forms)                   | `-1` — for a group without items, and for a group whose items include a NaN (an index cannot be a NaN, so there is nothing to name); `nanargmax` / `nanargmin` name an index for such a group, unless all of its items are NaN |
 | `trapezoid`, `nantrapezoid`                            | `0`, as for a single sample |
 | `array`                                                | none: it takes no `fill_value`, a group without items holds an empty array (an empty list in pure Python); any fill but the default (or its placeholder `[]`) is a `TypeError` |
 | `sort`                                                 | none: it takes no `fill_value`, a skipped row keeps its own value (any fill but the default, or its placeholder `[]`, is a `TypeError`) |
-| `topk`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
-| `mode`                                                 | `nan` for floating input, `0` where the output is an integer type, which cannot hold `nan` |
 | a custom `func`                                        | the default of the dtype of its results: `nan` for a float or complex result, `0` for an integer one, `False` for a flag, `""` for strings, `NaT` for dates and durations |
 
 The cumulative functions and `sort` return one value per input item, so no group is ever empty in their output and

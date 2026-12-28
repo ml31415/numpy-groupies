@@ -85,9 +85,10 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "std": FunctionSpec(nan, REAL_FLOAT, _DDOF),
     "skew": FunctionSpec(nan, FLOAT, complex_values=False),
     "kurt": FunctionSpec(nan, FLOAT, complex_values=False),
-    "all": FunctionSpec(False, bool),
+    # all of no value are true, as numpy has it (``np.all([])``)
+    "all": FunctionSpec(True, bool),
     "any": FunctionSpec(False, bool),
-    "allnan": FunctionSpec(False, bool, nan_variant=False),
+    "allnan": FunctionSpec(True, bool, nan_variant=False),
     "anynan": FunctionSpec(False, bool, nan_variant=False),
     "max": FunctionSpec(nan, strings=True),
     "min": FunctionSpec(nan, strings=True),
@@ -281,9 +282,10 @@ aggregate_common_doc = """
         multidimensional output, the size of each dimension, or ``None``.
     fill_value: default=DEFAULT_FILL_VALUE
         the value of a group without data.  By default per function, as numpy answers for an empty
-        slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
-        ``nan`` for the averages and for min/max/first/last/cummin/cummax of floats (``0`` where the dtype
-        holds no nan), ``-1`` for argmax/argmin; a complex default is nan in both parts.
+        slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``True`` for ``all`` and
+        ``allnan``, ``False`` for ``any`` and ``anynan``, ``nan`` for the averages and for
+        min/max/first/last/cummin/cummax of floats (``0`` where the dtype holds no nan), ``-1`` for
+        argmax/argmin; a complex default is nan in both parts.
         ``npg.default_fill_value(func, dtype)`` returns it.  ``sort`` and ``array`` take no fill: any
         but the default (or its placeholder ``[]``) raises ``TypeError``; a group of ``array`` without
         data holds an empty array.  ``None`` is no fill of any function.  Without
