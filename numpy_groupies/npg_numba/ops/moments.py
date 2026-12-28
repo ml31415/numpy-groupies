@@ -16,7 +16,6 @@ from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_moments
 from numpy_groupies.npg_numba.ops.exact_moments import build_integer_drivers
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
 
 # the bytes of the count of a group
 _INT64_BYTES = 8
@@ -68,10 +67,6 @@ def _moment_update_factory(nans: bool) -> Callable[..., None]:
         large offset cannot erase the small deviations)."""
         if nans and val != val:
             return
-        if isinstance(val, complex):
-            # unreachable through aggregate (the refusal comes first): a guard
-            # for jitted callers
-            raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
         st.counts[ri] += 1
         n = st.counts[ri]
         delta = val - st.m1[ri]
@@ -192,8 +187,6 @@ skew_k = build_kernel(
     forced_fill=0,
     rule=rule_moments,
     aux_widen=True,
-    # refused ahead of the kernel: an exception cannot leave the parallel region
-    refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Skewness of the values of every group",
     state_bytes=_moment_state_bytes,
     integer_drivers=build_integer_drivers("skew", 3, compute_skewness),
@@ -210,8 +203,6 @@ kurt_k = build_kernel(
     forced_fill=0,
     rule=rule_moments,
     aux_widen=True,
-    # the refusal stands ahead of the kernel, like the skewness's
-    refusal=MOMENTS_NOT_FOR_COMPLEX,
     doc="Excess kurtosis of the values of every group",
     state_bytes=_moment_state_bytes,
     integer_drivers=build_integer_drivers("kurt", 4, compute_kurtosis),

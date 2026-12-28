@@ -52,6 +52,7 @@ from numpy_groupies.validation import (
     LENGTH_MISMATCH,
     NON_INTEGER_GROUP_IDX,
     TEMPORAL_KINDS,
+    check_complex_function,
     check_fill_held,
     check_position_or_count_fill,
     check_size_is_integer,
@@ -100,6 +101,17 @@ def _kernel_checks(group_idx: Any, a: Any) -> tuple[Any, Any]:
     return group_idx, a
 
 
+def _check_kernel_takes_values(stub_name: str, values_dtype: np.dtype) -> None:
+    """Refuse values the function of the kernel is not defined for, by their dtype alone, as ``aggregate()`` does:
+    dates and durations, strings, complex values.  Asked by the python call and by the typing function."""
+    if values_dtype.kind in TEMPORAL_KINDS:
+        temporal_gate(stub_name, values_dtype)
+    elif values_dtype.kind == "c":
+        check_complex_function(stub_name)
+    elif is_string_dtype(values_dtype):
+        check_string_function(stub_name)
+
+
 def _python_prologue(
     rule: Callable[[nb.types.Type], tuple[np.dtype, np.dtype]],
     fill_default: AScalar,
@@ -115,10 +127,9 @@ def _python_prologue(
         # a fill of no dimension is the scalar it holds, as for aggregate()
         fill_value = cast("AFillScalar | None", unwrap_scalar_fill(fill_value))
         group_idx, a = resolve_kernel_inputs(group_idx, a)
-        if a.dtype.kind in TEMPORAL_KINDS:
-            temporal_gate(stub_name, a.dtype)
-        elif is_string_dtype(a.dtype):
-            check_string_function(stub_name)
+        if a.dtype.kind not in "biuf":
+            # (every kernel takes real numbers: asked of them, the two cost a call of 10 values 5 %)
+            _check_kernel_takes_values(stub_name, a.dtype)
             # a fill that is longer than the strings widens them, as it does
             # for ``aggregate()`` - compiled code knows the type of the result
             # alone, and refuses the fill
@@ -188,20 +199,12 @@ def _typing_prologue(
             raise nb.TypingError(NON_INTEGER_GROUP_IDX)
         a_dtype = resolve_numpy_dtype(getattr(a, "dtype", None))
         temporal = a_dtype is not None and a_dtype.kind in TEMPORAL_KINDS
-        if is_string_dtype(a_dtype):
-            # strings are counted, ordered and handed out, by the kernels that
-            # compute nothing with their values
-            try:
-                check_string_function(stub_name)
-            except TypeError as err:
-                raise nb.TypingError(str(err)) from None
-        elif not temporal and not is_numeric_dtype(a_dtype):
+        if a_dtype is None or not (temporal or is_string_dtype(a_dtype) or is_numeric_dtype(a_dtype)):
             raise nb.TypingError(NUMERIC_VALUES)
-        if temporal and a_dtype is not None:
-            try:
-                temporal_gate(stub_name, a_dtype)
-            except TypeError as err:
-                raise nb.TypingError(str(err)) from None
+        try:
+            _check_kernel_takes_values(stub_name, a_dtype)
+        except TypeError as err:
+            raise nb.TypingError(str(err)) from None
         # the kind before the fit; a complaint about the fill is the exception
         # of the package (numba hands it on), with the type where the python
         # call names the value

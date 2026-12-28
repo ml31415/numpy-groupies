@@ -11,6 +11,7 @@ import pytest
 
 from numpy_groupies import LossyConversionError, OutOfRangeError, aggregate, npg_numba
 from numpy_groupies.npg_numba.jit import njit_stable
+from numpy_groupies.npg_numba.mt import MT_MIN_VALUES
 from numpy_groupies.tests.kernels.helpers import (
     ALL_KERNELS,
     BOOL_A,
@@ -25,6 +26,7 @@ from numpy_groupies.validation import (
     KERNEL_TEMPORAL_NOT_TAKEN,
     LENGTH_MISMATCH,
     LENGTH_MISMATCH_OR_SCALAR,
+    MOMENTS_NOT_FOR_COMPLEX,
     NEGATIVE_INDICES,
     RESULT_BEYOND_MEMORY,
     TOO_LARGE_FOR_SIZE,
@@ -132,6 +134,7 @@ _SAME_WORDS = [
 # what only a kernel is strict about (an axis, a dtype of labels, a scalar);
 # jitted code is answered at typing with a TypingError
 _STRICT_ONLY = [
+    # (group_idx, a, the words, size, the error of the python call)
     (np.tile(GROUP_IDX, (2, 1)), FLOAT_A, "flat one-dimensional", -1, ValueError),
     (GROUP_IDX, np.tile(FLOAT_A, (2, 1)), "flat one-dimensional", -1, ValueError),
     (GROUP_IDX.astype(np.float64), FLOAT_A, "group_idx must be of integer type", -1, TypeError),
@@ -140,6 +143,16 @@ _STRICT_ONLY = [
     (GROUP_IDX, FLOAT_A.astype(np.bytes_), "numeric values", -1, ValueError),
     # a size counts groups: a float is none, also a whole one (aggregate() refuses it in the same words)
     (GROUP_IDX, FLOAT_A, "size must be an integer", 3.0, TypeError),
+]
+
+
+# complex values have no skewness and no kurtosis: refused by their dtype, in either width, whatever the length
+# (the long input is one of the parallel path)
+_COMPLEX_VALUES_OF_MOMENTS = [
+    (kernel_name, np.zeros(n_values, dtype=int), np.ones(n_values, dtype), MOMENTS_NOT_FOR_COMPLEX, -1, TypeError)
+    for kernel_name in ("skew", "kurt", "nanskew", "nankurt")
+    for dtype in (np.complex64, np.complex128)
+    for n_values in (10, 2 * MT_MIN_VALUES)
 ]
 
 
@@ -210,8 +223,10 @@ def test_every_call_refuses_input_driver_cannot_read(kernel_name, style, group_i
 
 
 @pytest.mark.parametrize("style", [FROM_PYTHON, FROM_JITTED])
-@pytest.mark.parametrize("kernel_name", _FAULT_KERNELS)
-@pytest.mark.parametrize("group_idx, a, message, size, python_error", _STRICT_ONLY)
+@pytest.mark.parametrize(
+    "kernel_name, group_idx, a, message, size, python_error",
+    [(kernel_name, *row) for kernel_name in _FAULT_KERNELS for row in _STRICT_ONLY] + _COMPLEX_VALUES_OF_MOMENTS,
+)
 def test_every_kernel_refuses_unsupported_input(kernel_name, style, group_idx, a, message, size, python_error):
     call = _styles(kernel_name)[style]
     # the jitted style is answered before anything runs, by the typing function

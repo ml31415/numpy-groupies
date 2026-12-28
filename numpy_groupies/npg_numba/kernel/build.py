@@ -167,9 +167,7 @@ class KernelHandle(NamedTuple):
     # the python call for the dtypes the driver cannot take (float16, object and
     # float128 for array)
     fallback: Callable[..., AResult] | None = None
-    # the TypeError message for the dtypes no implementation here takes
-    refusal: str | None = None
-    # the dtypes the driver takes; None: all but complex
+    # the dtypes the driver takes, where it has a ``fallback`` for the others
     placeable: Callable[[np.dtype | None], bool] | None = None
     # turns the driver result into the caller's (the collecting function)
     post: Callable[..., AResult] | None = None
@@ -225,7 +223,6 @@ def build_kernel(
     aux_widen: bool = False,
     nton: bool = False,
     fallback: Callable[..., AResult] | None = None,
-    refusal: str | None = None,
     placeable: Callable[[np.dtype | None], bool] | None = None,
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
@@ -550,7 +547,6 @@ def build_kernel(
             aux_widen=aux_widen,
             nton=nton,
             fallback=fallback,
-            refusal=refusal,
             placeable=placeable,
             post=post,
             assembles=assembles,
@@ -576,7 +572,6 @@ def build_custom_kernel(
     aux_widen: bool = False,
     nton: bool = False,
     fallback: Callable[..., AResult] | None = None,
-    refusal: str | None = None,
     placeable: Callable[[np.dtype | None], bool] | None = None,
     post: Callable[..., AResult] | None = None,
     assembles: bool = False,
@@ -630,7 +625,6 @@ def build_custom_kernel(
             aux_widen=aux_widen,
             nton=nton,
             fallback=fallback,
-            refusal=refusal,
             # the state of these operations is the answer itself
             state_bytes_per_group_of=_output_state_bytes,
             placeable=placeable,
