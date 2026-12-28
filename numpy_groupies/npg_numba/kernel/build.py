@@ -82,7 +82,7 @@ def _output_state_bytes(layout: StateLayout) -> int:
 
 
 def _proxy_state_bytes(layout: StateLayout) -> int:
-    """The bytes the state holds per group, guessed as one float64 - wrong by
+    """The bytes of the state per group, guessed as one float64 - wrong by
     a factor of two for float32 and complex input, which is why operations
     can declare their own."""
     return 8
@@ -162,7 +162,7 @@ class KernelHandle(NamedTuple):
     aux_widen: bool
     # the output has the input length (the cumulatives)
     nton: bool
-    # the bytes of the state per group, measured against the cache by the model
+    # the bytes of the state a thread writes per group (``build_kernel``), measured against the cache by the model
     state_bytes_per_group_of: Callable[[StateLayout], int]
     # the python call for the dtypes the driver cannot take (float16, object and
     # float128 for array)
@@ -240,8 +240,12 @@ def build_kernel(
     The nan variant uses ``update_nan`` where given (a select-form body that
     keeps the loop vectorized), else skips a nan before ``update``.
     ``combine`` folds two chunk states and enables the parallel path.
-    ``state_bytes`` declares the bytes of the state per group as a function of
-    the dtypes of the call; without it the state is guessed as one float64.
+    ``state_bytes`` declares the bytes of the state a thread writes per group
+    as a function of the dtypes of the call; without it the state is guessed
+    as one float64.  An ``out`` beside a column of sums (``kernel.sums``) is
+    not counted: no thread writes the one of its own state, only the finishing
+    pass that of the first.  The moments and the means of integers and ticks
+    count theirs all the same: the safe side is the bigger number.
     A function that adds up floats (``functions.ADDING_FUNCTIONS``) does so in
     columns of its state of at least float64 (``kernel.sums``, or the aux
     dtype), and an ``update`` that computes with a value before it adds it

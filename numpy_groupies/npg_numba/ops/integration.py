@@ -5,17 +5,18 @@ from typing import NamedTuple
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_sum_dtype
 from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.checks import fill_differs
 from numpy_groupies.npg_numba.kernel.rules import rule_float
-from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, count_out_and_sum_bytes, write_sums
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, gate_sums
 
 
 def _trapezoid_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: the result and the sum, the last value and two flags."""
-    return count_out_and_sum_bytes(layout.out_dtype) + layout.in_dtype.itemsize + 1 + 1
+    """The bytes of state per group: the sum, the last value and two flags."""
+    return resolve_sum_dtype(layout.out_dtype).itemsize + layout.in_dtype.itemsize + 1 + 1
 
 
 class TrapezoidState(NamedTuple):
@@ -63,10 +64,6 @@ def _trapezoid_update(st: TrapezoidState, ri: int, i: int, val: float, fill_valu
     st.prev[ri] = val
 
 
-def _trapezoid_gate(st: TrapezoidState, n_values: int) -> None:
-    write_sums(st.out, st.sums)
-
-
 def _trapezoid_untouched(st: TrapezoidState) -> npt.NDArray[np.bool_]:
     return st.untouched
 
@@ -75,8 +72,7 @@ trapezoid_k = build_kernel(
     "trapezoid",
     init=_trapezoid_init,
     update=_trapezoid_update,
-    # the gate writes every sum, the finish hands them on
-    gate=_trapezoid_gate,
+    gate=gate_sums,
     untouched=_trapezoid_untouched,
     forced_fill=0,
     rule=rule_float,

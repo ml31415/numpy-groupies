@@ -46,7 +46,7 @@ def write_sums(out: np.ndarray, sums: np.ndarray) -> None:
             out[g] = sums[g]
 
 
-def count_out_and_sum_bytes(out_dtype: np.dtype) -> int:
-    """The bytes ``allocate_out_and_sums`` takes per group: 8 for ``float64``, 4 + 8 for ``float32``."""
-    sum_dtype = resolve_sum_dtype(out_dtype)
-    return out_dtype.itemsize if sum_dtype == out_dtype else out_dtype.itemsize + sum_dtype.itemsize
+def gate_sums(st: Any, n_values: int) -> None:
+    """The ``gate`` of the kernels whose result is the sum itself: every sum is written into ``out``, the finish hands
+    them on."""
+    write_sums(st.out, st.sums)

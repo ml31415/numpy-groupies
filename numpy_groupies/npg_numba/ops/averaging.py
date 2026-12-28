@@ -13,13 +13,14 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_sum_dtype
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import divide, widen
 from numpy_groupies.npg_numba.jit import njit_stable, register_overload
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64, rule_real_float
-from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, count_out_and_sum_bytes, write_sums
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, write_sums
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.npg_numba.words import (
@@ -257,11 +258,11 @@ def _mean_init(
 
 
 def _mean_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: the answer, the count, and the sum, of
-    integers in two words."""
+    """The bytes of state per group: the count and the sum; of integers the
+    answer, the count and the sum in two words."""
     if layout.in_dtype.kind in "iub":
         return layout.out_dtype.itemsize + 3 * _INT64_BYTES
-    return count_out_and_sum_bytes(layout.out_dtype) + _INT64_BYTES
+    return resolve_sum_dtype(layout.out_dtype).itemsize + _INT64_BYTES
 
 
 def _add_to_mean(st: MeanState | IntegerMeanState, ri: int, val: float) -> None:
@@ -552,9 +553,9 @@ def _std_init(
 
 
 def _std_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group: the result and the squares, the count, the deviations and the anchor."""
+    """The bytes of state per group: the squares, the count, the deviations and the anchor."""
     fixed_bytes = _INT64_BYTES + layout.aux_dtype.itemsize + layout.in_dtype.itemsize
-    return count_out_and_sum_bytes(layout.out_dtype) + fixed_bytes
+    return resolve_sum_dtype(layout.out_dtype).itemsize + fixed_bytes
 
 
 def seed_extrema(st: "StdState", a: npt.NDArray[np.number]) -> None:

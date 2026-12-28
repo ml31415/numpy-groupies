@@ -8,6 +8,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.dtypes import resolve_sum_dtype
 from numpy_groupies.functions import ExtraSlot
 from numpy_groupies.npg_numba.arithmetic import multiply, widen
 from numpy_groupies.npg_numba.hints import align_function_and_loops
@@ -28,7 +29,7 @@ from numpy_groupies.npg_numba.kernel.rules import (
     rule_sumofsquares,
     rule_widen_int,
 )
-from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, count_out_and_sum_bytes, write_sums
+from numpy_groupies.npg_numba.kernel.sums import allocate_out_and_sums, gate_sums
 from numpy_groupies.npg_numba.mt import MachineLimits, mt_thread_plan
 from numpy_groupies.npg_numba.ops.argreductions import build_string_scan
 from numpy_groupies.npg_numba.ordering import is_less
@@ -73,9 +74,9 @@ def _reduction_state_bytes(layout: StateLayout) -> int:
 
 
 def _sum_state_bytes(layout: StateLayout) -> int:
-    """The bytes of state per group of a sum: the result, the sum and the byte
-    for ``untouched``."""
-    return count_out_and_sum_bytes(layout.out_dtype) + 1
+    """The bytes of state per group of a sum: the sum and the byte for
+    ``untouched``."""
+    return resolve_sum_dtype(layout.out_dtype).itemsize + 1
 
 
 @njit_stable
@@ -180,10 +181,6 @@ def _sum_update_nan(st: SumState, ri: int, i: int, val: float, fill_value: float
         st.sums[ri] += val
 
 
-def _sum_gate(st: SumState, n_values: int) -> None:
-    write_sums(st.out, st.sums)
-
-
 @njit_stable
 def _combine_untouched(acc: ReductionState | SumState, other: ReductionState | SumState) -> None:
     """The groups that neither chunk touched stay untouched."""
@@ -204,8 +201,7 @@ sum_k = build_kernel(
     init=_sum_init,
     update=_sum_update,
     update_nan=_sum_update_nan,
-    # the gate writes every sum, the finish hands them on
-    gate=_sum_gate,
+    gate=gate_sums,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,
@@ -835,8 +831,7 @@ sumofsquares_k = build_kernel(
     init=_sum_init,
     update=_sumofsquares_update,
     update_nan=_sumofsquares_update_nan,
-    # the gate writes every sum, the finish hands them on
-    gate=_sum_gate,
+    gate=gate_sums,
     combine=_combine_sums,
     untouched=_untouched,
     forced_fill=0,

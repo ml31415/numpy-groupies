@@ -16,7 +16,8 @@ top of ``kernel.build``:
     argreductions), ``extra`` the argument of the operation (``ddof``, ``dx``)
     or 0
 ``gate(state, n_values)``
-    optional pass over the whole state after the accumulation (the sums and means written into ``out``)
+    optional pass over the whole state after the accumulation: it writes the sums and means into ``out``, or
+    checks the span of the integers of var and std
 ``finish(state, g, fill_value, extra) -> value``
     optional per-group second pass (std, var, skew, kurt)
 ``untouched(state) -> bool array``
