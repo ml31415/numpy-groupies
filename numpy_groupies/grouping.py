@@ -11,8 +11,10 @@ binds (``bind_groupby``, ``GroupingFunctions``).
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Hashable, Mapping, Sequence, Sized
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence, Sized
 from collections.abc import Set as AbstractSet
+from itertools import compress
+from numbers import Integral
 from typing import Any, Generic, NamedTuple, NoReturn, Self, TypeVar
 
 import numpy as np
@@ -32,16 +34,22 @@ from numpy_groupies.validation import (
     AGG_FUNCTION_NOT_NAMED,
     AGG_NOTHING_ASKED,
     AGG_RESULT_NOT_READ,
+    EXACT_FLOAT64_INTEGER_LIMIT,
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
     GROUPBY_COLUMN_NOT_FOUND,
+    GROUPBY_COLUMN_REFUSED,
+    GROUPBY_DTYPE_NOT_TAKEN,
+    GROUPBY_FLAG_UNDECIDED,
     GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_INTEGERS_NOT_HELD,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_NAME_AMBIGUOUS,
     GROUPBY_NOT_ITERATED,
     GROUPBY_OPTION_NOT_BOOL,
     GROUPBY_RESULT_NAME_TAKEN,
     GROUPBY_SELECTED_TWICE,
+    GROUPBY_SERIES_INDEXES_DIFFER,
     GROUPBY_TYPE_UNKNOWN,
     INT64_MAX,
     LABEL_KEYS_LENGTHS,
@@ -49,6 +57,8 @@ from numpy_groupies.validation import (
     LABEL_KEYS_NOT_LABELS,
     NEGATIVE_INDICES,
     NUMERIC_KINDS,
+    VALUES_NOT_1D,
+    LossyConversionError,
     check_function_arguments,
 )
 
@@ -59,9 +69,15 @@ __all__ = [
     "GroupingFunctions",
     "KeyColumn",
     "MappingFrame",
+    "ValueColumn",
     "bind_groupby",
+    "check_dtype_taken",
+    "check_integers_held",
+    "compose_missing_finder",
+    "is_categorical",
     "label_keys",
     "read_package_functions",
+    "unmask_strings",
 ]
 
 TResult = TypeVar("TResult")
@@ -114,6 +130,72 @@ class KeyColumn(NamedTuple):
     def is_coded(self) -> bool:
         """Whether ``values`` stand for the keys (codes, positions) and are not the keys themselves."""
         return self.distinct is not None or self.missing is not MISSING_VALUES
+
+
+class ValueColumn(NamedTuple):
+    """A column of values as the frame hands it over.
+
+    ``values`` is an array ``aggregate`` takes, and ``find_missing`` the mask of the values that are missing in the
+    column of the library: of the missing strings among objects, of the nans that stand for the missing numbers of a
+    nullable column.  None where the values are the ones of the column, its own nans among them.
+    """
+
+    values: npt.NDArray[Any]
+    find_missing: Callable[[npt.NDArray[Any]], npt.NDArray[np.bool_]] | None = None
+
+
+# the functions whose result holds no value of the column: whether one is there or true, and how many differ
+_FLAGS = frozenset({"any", "all"})
+_COUNTING = _FLAGS | {"count", "nunique"}
+_COUNTING_AND_PICKING = _COUNTING | {"first", "last"}
+
+
+def is_categorical(dtype: Any) -> bool:
+    """Whether a dtype is the one of a categorical of pandas or polars, or an ``Enum``."""
+    return getattr(dtype, "categories", None) is not None
+
+
+def check_dtype_taken(func: str, dtype: Any, *, is_read: bool = True) -> None:
+    """Refuse a function over a column of a pandas or polars dtype whose values numpy does not hold as they are.
+
+    Of a categorical numpy has the values and not their order: they are counted and handed out, not compared nor
+    computed with.  Of dates with a time zone (``time_zone`` in polars, ``tz`` in pandas) it has the UTC ones, which are
+    counted.  ``is_read=False`` is a dtype it has no values of, for every function.
+    """
+    if is_categorical(dtype):
+        is_read = is_read and func in _COUNTING_AND_PICKING
+    elif getattr(dtype, "time_zone", None) or getattr(dtype, "tz", None):
+        is_read = is_read and func in _COUNTING
+    if not is_read:
+        raise NotImplementedError(GROUPBY_DTYPE_NOT_TAKEN.format(func=func, dtype=dtype))
+
+
+def check_integers_held(func: str, column: Iterable[Any], values: npt.NDArray[np.floating[Any]]) -> None:
+    """Refuse the ``column`` of integers with a missing one where the floats numpy reads it as are not all its integers:
+    2**53 and 2**53 + 1 are one float.  The count and the flags are the ones of the integers all the same."""
+    if func in _FLAGS or func == "count":
+        return
+    is_large = np.abs(values) >= EXACT_FLOAT64_INTEGER_LIMIT
+    # (python compares an int with a float exactly)
+    if is_large.any() and any(
+        isinstance(item, Integral) and int(item) != value
+        for item, value in zip(compress(column, is_large), values[is_large].tolist())
+    ):
+        raise LossyConversionError(GROUPBY_INTEGERS_NOT_HELD)
+
+
+def compose_missing_finder(column: Any) -> Callable[[npt.NDArray[Any]], npt.NDArray[np.bool_]] | None:
+    """The ``find_missing`` of a ``ValueColumn`` by the column's own library (``is_null`` of polars, ``isna`` of pandas);
+    None where it has neither."""
+    find = getattr(column, "is_null", None) or getattr(column, "isna", None)
+    return None if find is None else lambda values: np.asarray(find(), dtype=bool)
+
+
+def unmask_strings(strings: np.ma.MaskedArray[Any, Any]) -> npt.NDArray[np.object_]:
+    """The strings of a masked array as objects, None where masked: ``["a", --]`` becomes ``["a", None]``."""
+    objects = strings.data.astype(object)
+    objects[np.ma.getmaskarray(strings)] = None
+    return objects
 
 
 class Grouping(NamedTuple):
@@ -437,17 +519,14 @@ class Frame(Generic[TResult]):
         """The key column of one item of ``by``: the name of a column, or the keys themselves."""
         raise NotImplementedError
 
-    def get_values(self, column: Any) -> npt.NDArray[Any]:
-        """The values of a column as an array ``aggregate`` takes."""
+    def get_values(self, column: Any, func: str) -> ValueColumn:
+        """The values of a column as an array ``aggregate`` takes, for a function; refused where the array would not
+        hold what the function needs of them."""
         raise NotImplementedError
 
     def is_numeric(self, column: Any) -> bool:
         """Whether the column is one of numbers."""
-        return self.get_values(column).dtype.kind in NUMERIC_KINDS
-
-    def find_missing_objects(self, column: Any, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-        """The rows of a missing value in a column ``get_values`` hands over as objects."""
-        return find_missing_objects(values)
+        raise NotImplementedError
 
     def compose_result_names(
         self, key_names: Sequence[Hashable], column_names: Sequence[Hashable]
@@ -493,12 +572,21 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         # the length every column has, as the columns of a frame have one; one without rows does not count: a scalar
         # stands for every row, and what ``aggregate`` does not take is refused where the column is asked for
         n_rows = None
+        first_index = None
         for column in self._data.values():
             length = _count_column_rows(column)
             if n_rows is None:
                 n_rows = length
             elif length is not None and length != n_rows:
                 raise ValueError(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))
+            # the index of a pandas ``Series`` compares itself with another one; ``index`` of a list is a method
+            index = getattr(column, "index", None)
+            if index is None or not hasattr(index, "equals"):
+                continue
+            if first_index is None:
+                first_index = index
+            elif not first_index.equals(index):
+                raise ValueError(GROUPBY_SERIES_INDEXES_DIFFER)
         return n_rows
 
     def get_key(self, by: Any) -> KeyColumn:
@@ -506,14 +594,58 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
             return KeyColumn(by, read_labeled_values(self._data[by]))
         return KeyColumn(None, read_positional_keys(by))
 
-    def get_values(self, column: Any) -> npt.NDArray[Any]:
-        return np.asarray(self._data[column])
+    def is_numeric(self, column: Any) -> bool:
+        items = self._data[column]
+        if isinstance(items, np.ndarray):
+            return items.dtype.kind in NUMERIC_KINDS
+        if is_categorical(getattr(items, "dtype", None)):
+            return False
+        values = _read_as_array(items)
+        # (what numpy does not read is not left out without a word, but refused by ``get_values``)
+        return values is None or values.dtype.kind in NUMERIC_KINDS
+
+    def get_values(self, column: Any, func: str) -> ValueColumn:
+        items = self._data[column]
+        dtype = getattr(items, "dtype", None)
+        if type(items) is np.ndarray and items.ndim:
+            values = read_labeled_values(items)
+        elif dtype is not None and not isinstance(dtype, np.dtype):
+            return _read_library_column(items, func)
+        elif _count_column_rows(items) is None:
+            values = np.asarray(items)
+        elif isinstance(items, np.ma.MaskedArray) and items.dtype.kind == "U":
+            # the missing strings of a result of the groupby itself
+            values = unmask_strings(items)
+        else:
+            values = read_labeled_values(items)
+        return ValueColumn(values, find_missing_objects if values.dtype.kind == "O" else None)
 
     def build_result(
         self, grouping: Grouping, names: Sequence[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> dict[Hashable, Any]:
         # (the keys are kept for the next result, and the caller may write into this one)
         return dict(zip(names, [keys.copy() for keys in grouping.keys] + columns))
+
+
+def _read_as_array(column: Any) -> npt.NDArray[Any] | None:
+    """The array numpy makes of a column of a mapping, None where it makes none: of lists of different lengths, of a
+    dtype of polars it has none for."""
+    try:
+        return np.asarray(column)
+    except Exception:  # noqa: BLE001 - the error is the one of the library of the column
+        return None
+
+
+def _read_library_column(column: Any, func: str) -> ValueColumn:
+    """The values of a column of pandas or polars in a mapping as numpy reads them, for a function; refused where the
+    array does not hold what the function needs of them."""
+    values = _read_as_array(column)
+    check_dtype_taken(func, column.dtype, is_read=values is not None)
+    if values is None or values.ndim != 1:
+        raise ValueError(VALUES_NOT_1D)
+    if values.dtype.kind == "f":
+        check_integers_held(func, column, values)
+    return ValueColumn(values, compose_missing_finder(column) if values.dtype.kind in ("f", "O") else None)
 
 
 # the functions of the groupby: the plain form and the nan form
@@ -578,6 +710,39 @@ def _reduce_present_objects(
     if not is_missing.any():
         return result
     return np.ma.MaskedArray(result, mask=is_missing)
+
+
+def _reduce_values(
+    functions: GroupingFunctions,
+    grouping: Grouping,
+    column: ValueColumn,
+    func: str,
+    skipna: bool,
+    kwargs: dict[str, Any],
+) -> npt.NDArray[Any]:
+    """One function over the values of a column, by label."""
+    values, find_missing = column
+    group_idx, size = grouping.group_idx, grouping.size
+    if values.ndim == 0:
+        # a scalar of a mapping stands for every row
+        values = np.broadcast_to(values, group_idx.shape)
+    if find_missing is not None and values.dtype.kind == "O":
+        missing = find_missing(values)
+        if missing.any():
+            return _reduce_present_objects(functions, grouping, values, missing, func, skipna, kwargs)
+    plain, skipping = _REDUCTIONS[func]
+    # only the dtypes with a missing value have something to skip
+    core_func = skipping if skipna and values.dtype.kind in _KINDS_WITH_MISSING else plain
+    if func == "count" and values.dtype.kind not in _KINDS_WITH_MISSING:
+        core_func = "len"
+    result = _aggregate(functions, group_idx, values, core_func, size, **kwargs)
+    if find_missing is not None and func in _FLAGS and not skipna:
+        # a nan is true as it is for numpy, and a missing number stands for either: where false makes another flag of the
+        # group, the missing one decides it
+        others = _aggregate(functions, group_idx, np.where(find_missing(values), 0, values), plain, size)
+        if grouping.select(others != result).any():
+            raise NotImplementedError(GROUPBY_FLAG_UNDECIDED.format(func=func))
+    return result
 
 
 def _check_function_known(func: Any) -> None:
@@ -730,27 +895,21 @@ class GroupBy(Generic[TResult]):
         return columns
 
     def _reduce_column(self, asked: _AskedResult, skipna: bool) -> npt.NDArray[Any]:
-        """One function over one column, by the groups."""
+        """One function over one column, by the groups; what is refused of its values names the column."""
         column, func, kwargs = asked
         if func == "size":
             return self._count_rows()
-        values = self._frame.get_values(column)
-        grouping = self.grouping
-        if values.ndim == 0:
-            # a scalar of a mapping stands for every row
-            values = np.broadcast_to(values, grouping.group_idx.shape)
         own = {**_DEFAULT_KWARGS.get(func, {}), **kwargs}
-        if values.dtype.kind == "O":
-            missing = self._frame.find_missing_objects(column, values)
-            if missing.any():
-                reduced = _reduce_present_objects(self._functions, grouping, values, missing, func, skipna, own)
-                return grouping.select(reduced)
-        plain, skipping = _REDUCTIONS[func]
-        # only the dtypes with a missing value have something to skip
-        core_func = skipping if skipna and values.dtype.kind in _KINDS_WITH_MISSING else plain
-        if func == "count" and values.dtype.kind not in _KINDS_WITH_MISSING:
-            core_func = "len"
-        return grouping.select(_aggregate(self._functions, grouping.group_idx, values, core_func, grouping.size, **own))
+        grouping = self.grouping
+        try:
+            by_label = _reduce_values(
+                self._functions, grouping, self._frame.get_values(column, func), func, skipna, own
+            )
+        except (TypeError, ValueError, OverflowError, NotImplementedError) as error:
+            # (the error itself, whatever its class is made of)
+            error.args = (GROUPBY_COLUMN_REFUSED.format(name=self._frame.name_column(column), error=error),)
+            raise
+        return grouping.select(by_label)
 
     def _count_rows(self) -> npt.NDArray[Any]:
         """The number of the rows of every group."""

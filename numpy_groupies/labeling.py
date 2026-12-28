@@ -267,8 +267,8 @@ def find_missing_objects(values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool
 
 
 def read_labeled_values(values: Any) -> npt.NDArray[Any]:
-    """The values ``to_labels`` labels, and so the keys of a groupby, as an array of one dimension in native byte
-    order.  Values numpy reads as other ones are refused: the ones of a masked array (``NotImplementedError``), of a
+    """The values ``to_labels`` labels, and so the keys of a groupby and the columns of a mapping, as an array of one
+    dimension in native byte order.  Values numpy reads as other ones are refused: the ones of a masked array (``NotImplementedError``), of a
     list (``_read_items``) and of a column of another library (``_check_column_held``)."""
     # (an array of numpy itself has nothing to convert)
     arr: npt.NDArray[Any] = values if type(values) is np.ndarray else _read_converted(values)

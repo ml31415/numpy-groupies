@@ -27,8 +27,13 @@ from numpy_groupies.grouping import (
     Grouping,
     GroupingFunctions,
     KeyColumn,
+    ValueColumn,
+    check_dtype_taken,
+    check_integers_held,
+    compose_missing_finder,
     read_package_functions,
     read_positional_keys,
+    unmask_strings,
 )
 from numpy_groupies.labeling import find_missing_labeled, read_labeled_values
 from numpy_groupies.validation import GROUPBY_POLARS_UNIT_NOT_HELD
@@ -43,6 +48,8 @@ _HELD_TIMES = frozenset(map(np.dtype, ("M8[D]", "M8[ms]", "M8[us]", "M8[ns]", "m
 
 # the numbers numpy has no dtype for
 _NUMBERS_NOT_READ = (pl.Decimal, pl.Int128, pl.UInt128)
+# the dtypes beside the numbers whose values numpy has, or whose objects tell (strings among them)
+_READ_DTYPES = (pl.String, pl.Categorical, pl.Enum, pl.Date, pl.Datetime, pl.Duration, pl.Object, pl.Null)
 
 
 def _is_number(dtype: pl.DataType) -> bool:
@@ -84,6 +91,22 @@ def _restore_objects(uniques: npt.NDArray[Any]) -> npt.NDArray[np.object_]:
     return keys
 
 
+def _read_values(column: pl.Series, func: str) -> ValueColumn:
+    """The values of a column for a function: numbers with a null as floats, every other dtype numpy has the values of as
+    polars hands them over; the others are refused."""
+    dtype = column.dtype
+    is_number = _is_number(dtype)
+    check_dtype_taken(func, dtype, is_read=is_number or isinstance(dtype, _READ_DTYPES))
+    if is_number and column.null_count():
+        # the nulls are nans, as ``aggregate`` knows the missing values
+        values = np.asarray(column.cast(pl.Float64).to_numpy())
+        if dtype.is_integer():
+            check_integers_held(func, column, values)
+        return ValueColumn(values, compose_missing_finder(column))
+    values = np.asarray(column.to_numpy())
+    return ValueColumn(values, compose_missing_finder(column) if values.dtype.kind == "O" else None)
+
+
 class PolarsFrame(Frame["pl.DataFrame"]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
 
@@ -121,22 +144,17 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             raise NotImplementedError(GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=keys.dtype, kind=keys.dtype.kind))
         return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
-    def get_values(self, column: str) -> npt.NDArray[Any]:
-        values = self._get_column(column)
-        if self.is_numeric(column) and values.null_count():
-            # the nulls are nans, as ``aggregate`` knows the missing values
-            return np.asarray(values.cast(pl.Float64).to_numpy())
-        return np.asarray(values.to_numpy())
-
-    def find_missing_objects(self, column: str, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-        return np.asarray(self._get_column(column).is_null().to_numpy(), dtype=bool)
+    def get_values(self, column: str, func: str) -> ValueColumn:
+        return _read_values(self._get_column(column), func)
 
     def build_result(
         self, grouping: Grouping, names: Sequence[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
-        # polars reads a masked answer (strings with missing ones) with a null where it is masked
-        values = [*grouping.keys, *columns]
-        return pl.DataFrame([pl.Series(str(name), column) for name, column in zip(names, values)])
+        composed = [
+            pl.Series(unmask_strings(values), dtype=pl.String) if isinstance(values, np.ma.MaskedArray) else values
+            for values in columns
+        ]
+        return pl.DataFrame([pl.Series(str(name), column) for name, column in zip(names, [*grouping.keys, *composed])])
 
 
 def groupby(

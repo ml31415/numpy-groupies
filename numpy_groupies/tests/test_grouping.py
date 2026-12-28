@@ -29,6 +29,8 @@ from numpy_groupies.validation import (
     LABEL_KEYS_NOT_LABELS,
     OBJECT_COLUMN_NOT_STRINGS,
     QUANTILE_NOT_A_NUMBER,
+    VALUES_CONVERTED,
+    VALUES_MASKED,
     VALUES_NOT_1D,
 )
 
@@ -343,9 +345,24 @@ _OTHER_COLUMNS = [
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "mean", {"k": [0, 1], "x": [2.5, 2.5]}, id="mean of a scalar"),
     pytest.param({"k": [0, 1, 1], "x": 2.5}, {}, "count", {"k": [0, 1], "x": [1, 2]}, id="count of a scalar"),
 ]
+# a list is read as a list of keys is, and the masked strings of a result of the groupby are missing ones
+_MISSING_STRINGS = [
+    pytest.param(
+        {"k": [0, 0, 1], "x": ["b", float("nan"), "c"]}, {}, "count", {"k": [0, 1], "x": [1, 1]}, id="nan in a list of strings"
+    ),
+    pytest.param(
+        {"k": [0, 0, 1], "x": np.ma.array(["a", "b", "c"], mask=[True, False, True])},
+        {},
+        "first",
+        {"k": [0, 1], "x": ["b", None]},
+        id="masked strings",
+    ),
+]
 
 
-@pytest.mark.parametrize(("data", "options", "func", "desired"), [*_MISSING_IS_ONE_GROUP, *_KEYS_ARE_LABELS, *_OTHER_COLUMNS])
+@pytest.mark.parametrize(
+    ("data", "options", "func", "desired"), [*_MISSING_IS_ONE_GROUP, *_KEYS_ARE_LABELS, *_OTHER_COLUMNS, *_MISSING_STRINGS]
+)
 def test_groupby_by_hand(data, options, func, desired):
     actual = getattr(npg.groupby(data, "k", **options), func)()
     assert {name: values.tolist() for name, values in actual.items()} == desired
@@ -450,6 +467,23 @@ _ARGUMENTS_REFUSED = [
         ("search", {}, lambda grouped: "x" in grouped, TypeError, GROUPBY_NOT_ITERATED),
     ]
 ]
+# a column of values that is no array of one dimension of one kind; the refusal names it
+_VALUES_REFUSED = [
+    pytest.param({**TWO_ROWS, "y": values}, "k", {}, aggregate, error, f"the column 'y' is not aggregated: {message}", id=name)
+    for name, values, aggregate, error, message in [
+        ("mixed list", [1, "a"], lambda grouped: grouped["y"].first(), TypeError, VALUES_CONVERTED),
+        ("masked numbers", np.ma.array([1, 2], mask=[True, False]), _ACCESSORS["sum"], NotImplementedError, VALUES_MASKED),
+        ("two dimensions", np.ones((2, 2)), _ACCESSORS["sum"], ValueError, VALUES_NOT_1D),
+        ("lists", [[1], [2, 3]], _ACCESSORS["sum"], ValueError, VALUES_NOT_1D),
+        (
+            "objects",
+            np.array([1, 2], dtype=object),
+            lambda grouped: grouped.count(),
+            TypeError,
+            OBJECT_COLUMN_NOT_STRINGS.format(type_name="int"),
+        ),
+    ]
+]
 
 
 @pytest.mark.parametrize(
@@ -460,6 +494,7 @@ _ARGUMENTS_REFUSED = [
         *_KEYS_NOT_TAKEN,
         *_NAMES_TAKEN,
         *_ARGUMENTS_REFUSED,
+        *_VALUES_REFUSED,
     ],
 )
 def test_groupby_refuses(data, by, options, aggregate, error, message):

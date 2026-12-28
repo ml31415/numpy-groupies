@@ -25,6 +25,11 @@ from numpy_groupies.grouping import (
     GroupingFunctions,
     KeyColumn,
     SizeColumn,
+    ValueColumn,
+    check_dtype_taken,
+    check_integers_held,
+    compose_missing_finder,
+    is_categorical,
     is_hashable,
     read_package_functions,
     read_positional_keys,
@@ -122,6 +127,36 @@ def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
     return pd.Series(values.data).mask(np.ma.getmaskarray(values)).array
 
 
+def _read_values(column: pd.Series, func: str) -> ValueColumn:
+    """The values of a column for a function: numpy's as they are, the nullable numbers with a missing one as floats,
+    strings and the values of a categorical as pandas hands them over; every other dtype is refused."""
+    dtype = column.dtype
+    if not isinstance(dtype, np.dtype) and _is_number(dtype):
+        # (a ``Sparse`` column has no such dtype)
+        check_dtype_taken(func, dtype, is_read=hasattr(dtype, "numpy_dtype"))
+        if not column.hasnans:
+            return ValueColumn(np.asarray(column.to_numpy(dtype=dtype.numpy_dtype)))
+        values = np.asarray(column.to_numpy(dtype=np.float64, na_value=np.nan))
+        if dtype.kind in "iu":
+            check_integers_held(func, column, values)
+        return ValueColumn(values, compose_missing_finder(column))
+    values = np.asarray(column.to_numpy())
+    if not isinstance(dtype, np.dtype):
+        # dates with a time zone, periods and intervals are objects to numpy, of the dtype strings have
+        is_held = values.dtype.kind != "O" or is_categorical(dtype) or dtype.type in (str, np.object_)
+        check_dtype_taken(func, dtype, is_read=is_held)
+        if values.dtype.kind == "f":
+            # the integers of a categorical with a missing one
+            check_integers_held(func, column, values)
+    return ValueColumn(values, compose_missing_finder(column) if values.dtype.kind == "O" else None)
+
+
+def _is_number(dtype: Any) -> bool:
+    """Whether a dtype is one of numbers or booleans, and not of categories of them."""
+    is_number = pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
+    return bool(is_number and not is_categorical(dtype))
+
+
 class PandasFrame(Frame[Any]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
 
@@ -200,25 +235,10 @@ class PandasFrame(Frame[Any]):
         return self._data[name] if columns else None
 
     def is_numeric(self, column: int) -> bool:
-        dtype = self._get_column(column).dtype
-        return bool(pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype))
+        return _is_number(self._get_column(column).dtype)
 
-    def get_values(self, position: int) -> npt.NDArray[Any]:
-        column = self._get_column(position)
-        dtype = column.dtype
-        if isinstance(dtype, np.dtype):
-            return np.asarray(column.to_numpy())
-        if pd.api.types.is_bool_dtype(dtype) or pd.api.types.is_numeric_dtype(dtype):
-            # the nullable numbers: the missing ones are nans, as ``aggregate`` knows them
-            if column.hasnans:
-                return np.asarray(column.to_numpy(dtype=np.float64, na_value=np.nan))
-            return np.asarray(column.to_numpy(dtype=dtype.numpy_dtype))
-        return np.asarray(column.to_numpy())
-
-    def find_missing_objects(self, position: int, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-        column = self._get_column(position)
-        # the nan of ``str``, the NA of ``string`` and None alike
-        return np.asarray(column.isna().to_numpy(), dtype=bool)
+    def get_values(self, column: int, func: str) -> ValueColumn:
+        return _read_values(self._get_column(column), func)
 
     def compose_result_names(
         self, key_names: Sequence[Hashable], column_names: Sequence[Hashable]

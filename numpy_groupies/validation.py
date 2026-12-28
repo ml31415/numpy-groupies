@@ -297,10 +297,10 @@ MULTI_ARANGE_NEGATIVE_COUNT = "multi_arange takes no negative count, got {count}
 # the labeling of values, and of several label vectors combined
 VALUES_NOT_1D = "the values must be a 1d array."
 TO_LABELS_VALUES_NOT_1D = f"to_labels: {VALUES_NOT_1D}"
-VALUES_MASKED = "a masked array is not labeled: fill the masked values or drop them."
+VALUES_MASKED = "a masked array is not taken: fill the masked values or drop them."
 VALUES_CONVERTED = (
     "the list holds values of mixed kinds, or numbers or dates that no dtype holds together: numpy reads them as other "
-    "values. Pass an array of dtype object."
+    "values. Pass an array of the dtype meant (object for keys of mixed kinds)."
 )
 VALUES_OF_COLUMN_CONVERTED = (
     "a column of the dtype {dtype} is read as other values by numpy (integers with a missing value as floats, times "
@@ -392,6 +392,10 @@ GROUPBY_SERIES_KEY_NOT_UNIQUE = (
     "groupby: a Series key is read by its index, which has duplicate labels and is not the one of the data; pass its "
     "to_numpy() to read it by position."
 )
+GROUPBY_SERIES_INDEXES_DIFFER = (
+    "groupby: the Series of a mapping have different indexes; align them (pd.DataFrame(data)), or pass their to_numpy() "
+    "to read them by position."
+)
 GROUPBY_RESULT_NAME_TAKEN = (
     "groupby: the result has two columns named {name!r}, of the keys and the results; give one of them another name "
     "(rename a Series that is the key, or pass its to_numpy())."
@@ -408,6 +412,20 @@ GROUPBY_OPTION_NOT_BOOL = "groupby: {option} is True or False, not {value!r}."
 GROUPBY_POLARS_UNIT_NOT_HELD = (
     "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
     "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
+)
+# a column that is not aggregated: which one, and why
+GROUPBY_COLUMN_REFUSED = "groupby: the column {name!r} is not aggregated: {error}"
+GROUPBY_DTYPE_NOT_TAKEN = (
+    "no {func} of values of the dtype {dtype}, which numpy does not hold as they are; convert the column (categories to "
+    "their values or codes, dates to ones without a time zone, others to numbers or strings) or leave it out."
+)
+GROUPBY_INTEGERS_NOT_HELD = (
+    "integers with a missing one are computed as float64, which does not hold all of these (beyond 2**53); fill or drop "
+    "the missing ones."
+)
+GROUPBY_FLAG_UNDECIDED = (
+    "without skipna the {func} of a group depends on a missing value, and a flag has none; fill the missing values, or "
+    "skip them."
 )
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
 AGG_FUNCTION_NOT_NAMED = (

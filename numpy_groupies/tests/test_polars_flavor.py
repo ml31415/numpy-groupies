@@ -1,5 +1,6 @@
 """The groupby of the package on polars objects, held against the ``group_by`` of polars."""
 
+import datetime
 import re
 import subprocess
 import sys
@@ -11,6 +12,9 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
+    GROUPBY_DTYPE_NOT_TAKEN,
+    GROUPBY_FLAG_UNDECIDED,
+    GROUPBY_INTEGERS_NOT_HELD,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_POLARS_UNIT_NOT_HELD,
     GROUPBY_RESULT_NAME_TAKEN,
@@ -229,6 +233,62 @@ class _OwnFrame(pl.DataFrame):
 def test_groupby_key_keeps_dtype(keys):
     data = _OwnFrame({"k": keys, "x": [1, 2, 4]})
     pl_testing.assert_frame_equal(npg.groupby(data, "k").sum(), pl.DataFrame(data).group_by("k").sum().sort("k"))
+
+
+# the value columns numpy does not hold as they are, two rows of one group
+SIZES = pl.Series(["low", "high"], dtype=pl.Enum(["low", "high"]))
+ZONED = pl.Series([datetime.datetime(2024, 1, 1), datetime.datetime(2024, 1, 2)]).dt.replace_time_zone("Europe/Berlin")
+LARGE = pl.Series([2**53 + 1, None])
+FLAGS = pl.Series([False, None])
+
+
+@pytest.mark.parametrize(
+    ("values", "func", "desired"),
+    [
+        pytest.param(SIZES, "last", "high", id="last of an Enum"),
+        pytest.param(ZONED, "nunique", 2, id="nunique of dates with a time zone"),
+        pytest.param(ZONED, "count", 2, id="count of dates with a time zone"),
+        pytest.param(LARGE, "count", 1, id="count of large integers"),
+        pytest.param(FLAGS, "any", False, id="any that skips a null"),
+    ],
+)
+def test_groupby_values_by_hand(values, func, desired):
+    actual = getattr(npg.groupby(pl.DataFrame({"k": [0, 0], "x": values}), "k"), func)()
+    assert actual["x"].to_list() == [desired]
+
+
+_DTYPES_NOT_TAKEN = [
+    pytest.param(
+        values,
+        func,
+        {},
+        NotImplementedError,
+        GROUPBY_DTYPE_NOT_TAKEN.format(func=func, dtype=values.dtype),
+        id=f"{func} of {name}",
+    )
+    for name, values, func in [
+        ("an Enum", SIZES, "max"),
+        ("dates with a time zone", ZONED, "max"),
+        ("decimals", pl.Series([0.5, None]).cast(pl.Decimal(10, 2)), "sum"),
+        ("integers of 128 bits", pl.Series([1, 2], dtype=pl.Int128), "sum"),
+        ("times of day", pl.Series([datetime.time(1), datetime.time(2)]), "count"),
+        ("lists", pl.Series([[1], [2, 3]]), "first"),
+        ("structs", pl.Series([{"a": 1}, {"a": 2}]), "count"),
+    ]
+]
+_VALUES_REFUSED = [
+    pytest.param(LARGE, "first", {}, npg.LossyConversionError, GROUPBY_INTEGERS_NOT_HELD, id="large integers"),
+    pytest.param(
+        FLAGS, "any", {"skipna": False}, NotImplementedError, GROUPBY_FLAG_UNDECIDED.format(func="any"), id="any with a null"
+    ),
+]
+
+
+@pytest.mark.parametrize(("values", "func", "options", "error", "message"), [*_DTYPES_NOT_TAKEN, *_VALUES_REFUSED])
+def test_groupby_refuses_values(values, func, options, error, message):
+    grouped = npg.groupby(pl.DataFrame({"k": [0, 0], "x": values}), "k")
+    with pytest.raises(error, match=re.escape(f"the column 'x' is not aggregated: {message}")):
+        getattr(grouped["x"], func)(**options)
 
 
 # a frame that is not collected

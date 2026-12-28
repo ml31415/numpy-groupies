@@ -10,12 +10,17 @@ from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
     GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_COLUMNS_NESTED,
+    GROUPBY_DTYPE_NOT_TAKEN,
+    GROUPBY_FLAG_UNDECIDED,
+    GROUPBY_INTEGERS_NOT_HELD,
     GROUPBY_KEY_NOT_TAKEN,
     GROUPBY_NAME_AMBIGUOUS,
+    GROUPBY_SERIES_INDEXES_DIFFER,
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
+    OBJECT_COLUMN_NOT_STRINGS,
     VALUES_NOT_ORDERED,
 )
 
@@ -323,9 +328,12 @@ _KEYS_REFUSED_HERE = [
     ),
     pytest.param(SMALL, str.lower, {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr(str.lower)), id="callable"),
 ]
-# data without columns
+# data without columns, and Series of a mapping that are not aligned
 _DATA_REFUSED = [
     pytest.param(pd.Index([1, 2]), "k", {}, TypeError, GROUPBY_TYPE_UNKNOWN.format(type_name="Index"), id="data of an Index"),
+    pytest.param(
+        {"k": SMALL, "x": SMALL.set_axis(["B", "A"])}, "k", {}, ValueError, GROUPBY_SERIES_INDEXES_DIFFER, id="two indexes"
+    ),
 ]
 # label=False takes integers from zero on, whatever the dtype of the other keys
 _KEYS_NO_LABELS = [
@@ -388,6 +396,97 @@ def test_series_groupby_agg_names_every_result():
     pd.testing.assert_frame_equal(actual, AMOUNT.groupby(CHANNEL).agg(total="sum", top="max"), check_names=False)
     with pytest.raises(KeyError, match=re.escape(GROUPBY_COLUMN_NOT_FOUND.format(name="nope"))):
         npg.groupby(AMOUNT, CHANNEL).agg(total=("nope", "sum"), top=("zip", "max"))
+
+
+# the value columns a frame and a mapping read alike; the second group is one row
+GRADES = pd.Categorical(["mid", "high", "low"], ["low", "mid", "high"], ordered=True)
+LARGE = pd.array([2**53 + 1, 2**53, None], dtype="Int64")
+FLAGS = pd.array([True, None, False], dtype="boolean")
+
+
+@pytest.mark.parametrize("compose", [pd.DataFrame, dict], ids=["frame", "mapping"])
+@pytest.mark.parametrize(
+    ("values", "func", "options"),
+    [
+        # what counts or hands out needs no order of the categories
+        pytest.param(GRADES, "first", {}, id="first of categories"),
+        pytest.param(GRADES, "nunique", {}, id="nunique of categories"),
+        # a float holds the integer, or the function needs no more than whether it is there
+        pytest.param(pd.array([2**53, None, 2**60], dtype="Int64"), "max", {}, id="large integers a float holds"),
+        pytest.param(LARGE, "count", {}, id="count of large integers"),
+        # the group is decided without the missing value
+        pytest.param(pd.array([5, None, 0], dtype="Int64"), "any", {"skipna": False}, id="any with a true value"),
+    ],
+)
+def test_groupby_values_match_pandas(compose, values, func, options):
+    data = {"k": np.array([0, 0, 1]), "x": values}
+    actual = getattr(npg.groupby(compose(data), "k")["x"], func)(**options)
+    if compose is dict:
+        actual = actual["x"]
+    desired = getattr(pd.DataFrame(data).groupby("k")["x"], func)(**options)
+    assert actual.tolist() == desired.tolist()
+
+
+def compose_dtype_refusal(func, values):
+    return GROUPBY_DTYPE_NOT_TAKEN.format(func=func, dtype=pd.Series(values).dtype)
+
+
+_ZONED = pd.Series(pd.date_range("2024", periods=3, tz="Europe/Berlin"))
+_PERIODS = pd.Series(pd.period_range("2024", periods=3, freq="D"))
+_INTERVALS = pd.Series(pd.interval_range(0, 3))
+_SPARSE = pd.Series([1, 0, 2], dtype="Sparse[int]")
+# numpy holds other values than the column, or none
+_VALUES_NOT_HELD = [
+    pytest.param(compose, values, func, {}, error, message, id=f"{func} of {name}, {door}")
+    for name, values, func, error, message in [
+        ("ordered categories", GRADES, "min", NotImplementedError, compose_dtype_refusal("min", GRADES)),
+        ("integers beyond 2**53", LARGE, "max", npg.LossyConversionError, GROUPBY_INTEGERS_NOT_HELD),
+        ("integers beyond 2**53", LARGE, "nunique", npg.LossyConversionError, GROUPBY_INTEGERS_NOT_HELD),
+        ("dates with a time zone", _ZONED, "first", NotImplementedError, compose_dtype_refusal("first", _ZONED)),
+        (
+            "missing dates",
+            pd.Series([pd.NaT] * 3, dtype=_ZONED.dtype),
+            "last",
+            NotImplementedError,
+            compose_dtype_refusal("last", _ZONED),
+        ),
+    ]
+    for door, compose in [("frame", pd.DataFrame), ("mapping", dict)]
+]
+# the dtype tells, whatever the values and the function are
+_DTYPES_NOT_TAKEN = [
+    pytest.param(pd.DataFrame, values, func, {}, NotImplementedError, compose_dtype_refusal(func, values), id=f"{func} of {name}")
+    for name, values, func in [
+        ("periods", _PERIODS, "count"),
+        ("intervals", _INTERVALS, "first"),
+        ("sparse numbers", _SPARSE, "sum"),
+        ("dates with a time zone", _ZONED, "count"),
+    ]
+]
+_OTHER_VALUES_REFUSED = [
+    pytest.param(
+        pd.DataFrame, FLAGS, "all", {"skipna": False}, NotImplementedError, GROUPBY_FLAG_UNDECIDED.format(func="all"), id="flags"
+    ),
+    pytest.param(
+        pd.DataFrame,
+        np.array([1, 2, 3], dtype=object),
+        "count",
+        {},
+        TypeError,
+        OBJECT_COLUMN_NOT_STRINGS.format(type_name="int"),
+        id="objects",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("compose", "values", "func", "options", "error", "message"),
+    [*_VALUES_NOT_HELD, *_DTYPES_NOT_TAKEN, *_OTHER_VALUES_REFUSED],
+)
+def test_groupby_refuses_values(compose, values, func, options, error, message):
+    grouped = npg.groupby(compose({"k": np.array([0, 0, 1]), "x": values}), "k")
+    with pytest.raises(error, match=re.escape(f"the column 'x' is not aggregated: {message}")):
+        getattr(grouped["x"], func)(**options)
 
 
 @pytest.mark.parametrize("dtype", ["category", "Sparse[int]", "Int64"])

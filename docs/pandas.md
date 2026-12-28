@@ -73,7 +73,12 @@ g["x"].sum()
 ```
 
 Its columns have one length, as the ones of a frame, whether they are asked for or not; a scalar stands for every row
-of a value column, and is no key.
+of a value column, and is no key. They are read by position: pandas `Series` among them have one index, and are refused
+where their indexes differ (`pd.DataFrame(data)` aligns them, `to_numpy()` hands them over by position).
+
+A list of values is read as a list of keys is, by the rules of [`npg.to_labels`](functions.md#labels): a nan or `None`
+among strings is a missing string, and a list of mixed kinds (`[1, "a"]`) is refused. A masked array is refused, but for
+one of strings, which a result of the groupby is.
 
 The keys are columns of the answer, so no result may have the name of a key: `npg.groupby({"size": [7, 3, 7]},
 "size").size()` and `g.agg(key=("x", "sum"))` are refused, and so is one key given twice. A key without a name is
@@ -122,6 +127,23 @@ default (`None`, nan, NaT, `NA`), and refused in its words (`[1, "1"]`, a masked
 | A column of pandas or polars, for data that is not of its library | by position, as `npg.to_labels` reads it: categories are ordered by their values, integers with a missing one are refused |
 | A name that is no column (or level), a callable, a `pd.Grouper` | refused with a `KeyError` that says what a key is |
 
+## The values
+
+Numbers, booleans, dates, durations and strings are aggregated. A column of another dtype is refused with a
+`NotImplementedError` that names it, wherever numpy does not hold what the function needs of its values; `size` counts
+the rows of all of them:
+
+| Column | What is answered |
+| ------ | ---------------- |
+| Nullable numbers and booleans with a missing value | computed as `float64`; integers this does not hold (beyond 2\*\*53) are refused with a `LossyConversionError`, but for `count`, `any` and `all` |
+| Categories, `pl.Enum` | `count`, `nunique`, `any`, `all`, and `first` and `last`, which hand out the value and not the dtype of the categories. `min`, `max` and arithmetic are refused: numpy knows neither the order of the categories nor that they are none |
+| Dates with a time zone | in polars `count`, `nunique`, `any` and `all`; in pandas refused |
+| Periods, intervals, sparse numbers, decimals, integers of 128 bits, times of day, lists, structs | refused |
+| Python objects | taken as strings, where all but the missing ones are |
+
+Convert the column (`astype`, `cast`), or select the others. numpy's strings end before a null character at their end:
+`"a\x00"` is answered as `"a"`, and `nunique` counts the two as one.
+
 ## When the keys are labeled
 
 The labeling of the keys is the larger part of the time of a groupby, so it is done only where it is needed, and once:
@@ -160,14 +182,16 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 
 - **The nans of the values are skipped or they poison, by name.** `skipna=True` (the default, as in pandas) calls
   `nansum`, `nanmean`, ...; `skipna=False` calls `sum`, `mean`, ... and a nan in a group makes the answer of the group a
-  nan. The argument is taken by `groupby` and by every reduction. Nothing in between exists: there is no `min_count`.
+  nan. `any` and `all` answer no nan: without `skipna` a nan is true, as in numpy and pandas, and where the missing
+  value of a nullable column would decide the answer of a group, the call is refused (pandas answers `NA`). The argument
+  is taken by `groupby` and by every reduction. Nothing in between exists: there is no `min_count`.
 - **`npg.count` is not the `count` of pandas.** As a function of the package it is `len` and counts every value; the
   `count` of the groupby object is `nanlen`.
 - **`min` and `max` of strings without `skipna` answer a missing value** where a string of the group is missing, as
   pandas documents its `skipna` and as for numbers; the grouped `min` and `max` of pandas skip a missing string even
   with `skipna=False`.
 - **The nullable dtypes are computed as floats.** A column of `Int64` with missing values is aggregated as `float64`
-  with nans, and the answer is of a numpy dtype.
+  with nans, and the answer is of a numpy dtype (see [The values](#the-values)).
 - **Functions are given by their names.** `agg` takes no callable and no list of functions, and there is no `apply` and
   no `transform`; [`aggregate` with the labels of the groupby](#functions-of-your-own) does what they would.
 - **Not there:** the arguments `numeric_only`, `min_count`, `interpolation` (`g.agg("quantile", q=0.3, method="lower")`)
