@@ -8,9 +8,10 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.tests.helpers import compose_missing_words
 from numpy_groupies.validation import (
+    GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_COLUMNS_NESTED,
-    GROUPBY_KEY_NAME_AMBIGUOUS,
     GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_NAME_AMBIGUOUS,
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
@@ -283,10 +284,10 @@ _KEYS_PANDAS_REFUSES = [
     ),
     pytest.param(SMALL, pd.Index([1, 2, 3]), {}, ValueError, LABEL_KEYS_LENGTHS.format(length=3, n_rows=2), id="Index of 3"),
     pytest.param(
-        ORDERS.rename_axis("day"), "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="column and level"
+        ORDERS.rename_axis("day"), "day", {}, ValueError, GROUPBY_NAME_AMBIGUOUS.format(name="day"), id="column and level"
     ),
     pytest.param(
-        ORDERS[["day", "day"]], "day", {}, ValueError, GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
+        ORDERS[["day", "day"]], "day", {}, ValueError, GROUPBY_NAME_AMBIGUOUS.format(name="day"), id="two columns of a name"
     ),
     pytest.param(ORDERS, "nope", {}, KeyError, GROUPBY_KEY_NOT_TAKEN.format(key=repr("nope")), id="name not found"),
 ]
@@ -299,7 +300,7 @@ _KEYS_REFUSED_HERE = [
         "day",
         {},
         ValueError,
-        GROUPBY_KEY_NAME_AMBIGUOUS.format(name="day"),
+        GROUPBY_NAME_AMBIGUOUS.format(name="day"),
         id="two levels of a name",
     ),
     pytest.param(
@@ -345,6 +346,48 @@ _KEYS_NO_LABELS = [
 def test_groupby_refuses_key(data, by, options, error, message):
     with pytest.raises(error, match=re.escape(message)):
         npg.groupby(data, by, **options).size()
+
+
+class _OwnFrame(pd.DataFrame):
+    """A class over the one of pandas, as ``GeoDataFrame`` is."""
+
+
+SALES = pd.DataFrame([[1, 5, 7], [2, 6, 8], [1, 9, 3]], columns=["k", "x", "y"])
+TWICE = SALES.set_axis(["k", "x", "x"], axis=1)
+
+
+@pytest.mark.parametrize(
+    ("data", "aggregate"),
+    [
+        # several columns of one name, by position
+        pytest.param(TWICE, lambda grouped: grouped.sum(), id="two columns of a name"),
+        pytest.param(TWICE, lambda grouped: grouped["x"].max(), id="two columns of a name selected"),
+        pytest.param(TWICE, lambda grouped: grouped.agg({"x": "sum"}), id="two columns of a name in a dict"),
+        pytest.param(SALES, lambda grouped: grouped[["y", "x", "y"]].min(), id="selected twice"),
+        # the column index keeps its name and its type
+        pytest.param(SALES.rename_axis(columns="field"), lambda grouped: grouped.sum(), id="named columns"),
+        pytest.param(SALES.rename_axis(columns="field"), lambda grouped: grouped.agg({"y": "sum"}), id="named columns in a dict"),
+        pytest.param(
+            SALES.set_axis(pd.CategoricalIndex(["k", "x", "y"]), axis=1), lambda grouped: grouped.sum(), id="categories"
+        ),
+        pytest.param(SALES.set_axis(pd.Index(["k", 1, 2.5]), axis=1), lambda grouped: grouped.sum(), id="names of two kinds"),
+        # the named results
+        pytest.param(SALES, lambda grouped: grouped["x"].agg(total="sum", top="max"), id="named of one column"),
+        pytest.param(SALES, lambda grouped: grouped.agg(total=pd.NamedAgg("x", "sum"), rows=("y", "size")), id="NamedAgg"),
+        pytest.param(SALES, lambda grouped: grouped.agg({"x": "size", "y": "sum"}), id="size in a dict"),
+        pytest.param(_OwnFrame(SALES), lambda grouped: grouped.sum(), id="subclass"),
+    ],
+)
+def test_groupby_result_columns_match_pandas(data, aggregate):
+    actual = aggregate(npg.groupby(data, "k"))
+    pd.testing.assert_frame_equal(actual, pd.DataFrame(aggregate(data.groupby("k"))))
+
+
+def test_series_groupby_agg_names_every_result():
+    actual = npg.groupby(AMOUNT, CHANNEL).agg(total="sum", top="max")
+    pd.testing.assert_frame_equal(actual, AMOUNT.groupby(CHANNEL).agg(total="sum", top="max"), check_names=False)
+    with pytest.raises(KeyError, match=re.escape(GROUPBY_COLUMN_NOT_FOUND.format(name="nope"))):
+        npg.groupby(AMOUNT, CHANNEL).agg(total=("nope", "sum"), top=("zip", "max"))
 
 
 @pytest.mark.parametrize("dtype", ["category", "Sparse[int]", "Int64"])

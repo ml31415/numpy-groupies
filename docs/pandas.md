@@ -59,7 +59,8 @@ as well, with these differences:
 - **A tuple is a name**, as in pandas: polars reads it as several names, here a list is several keys.
 - **The keys are columns of the answer**, so a result named as a key is refused
   (see [Without pandas](#without-pandas)): `npg.groupby(df, df["k"] > 1).sum()` would have two columns `k`, where
-  polars leaves the values of `k` out without a word. Select other columns or rename the key.
+  polars leaves the values of `k` out without a word. Select other columns or rename the key. A column selected twice is
+  refused for the same reason.
 
 ## Without pandas
 
@@ -92,10 +93,11 @@ g["word"].min()
 | Call | Meaning |
 | ---- | ------- |
 | `npg.groupby(data, by, sort=True, dropna=True, skipna=True, label=None)` | `by`: a key or a list of keys, see [The keys](#the-keys) |
-| `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`) |
+| `g["x"]`, `g[["x", "y"]]` | one column (answers a `Series`) or several (a `DataFrame`), selected once |
 | `sum prod mean median std var min max first last any all nunique count quantile(q)` | the reductions; without a selection over every numeric column that is no key |
 | `g.size()` | the rows of every group |
-| `g.agg("sum")`, `g.agg({"x": "sum", "y": "mean"})`, `g.agg(total=("x", "sum"))` | by name, by column, or named |
+| `g.agg("sum")`, `g.agg({"x": "sum", "y": "mean"})` | by name, or by column |
+| `g.agg(total=("x", "sum"))`, `g["x"].agg(total="sum")` | named (also with `pd.NamedAgg`): a frame of the results; the second one for one column, or a `Series`. `"size"` counts the rows here as well |
 | `g.ngroups`, `g.grouping` | the number of the groups; the group labels of the rows and the keys of the groups |
 
 Beside it the package has the names a pandas user looks for: `npg.agg` is `npg.aggregate`, and `npg.count` and
@@ -193,7 +195,8 @@ The labeling of the keys is the larger part of the time of a groupby, so it is d
 - **Integer keys stay integers** where a `Series` key lacks a label of the data; pandas makes floats of them, and one
   key of two beyond 2**53. With `dropna=False` the index is of dtype `object`, the nan beside the integers.
 - **The columns are named by their labels.** A frame with `MultiIndex` columns is refused (flatten them:
-  `df.columns = df.columns.to_flat_index()`), and a column named by a date is not found by its string.
+  `df.columns = df.columns.to_flat_index()`), and a column named by a date is not found by its string. Several columns
+  of one name are aggregated each, but a named result of one of them is refused.
 
 ## Functions of your own
 

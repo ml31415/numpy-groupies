@@ -10,7 +10,7 @@ as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from functools import partial
 from typing import Any
 
@@ -19,7 +19,6 @@ import numpy.typing as npt
 import pandas as pd
 
 from numpy_groupies.grouping import (
-    SERIES_COLUMN,
     Frame,
     GroupBy,
     Grouping,
@@ -33,7 +32,7 @@ from numpy_groupies.grouping import (
 from numpy_groupies.labeling import is_missing_object
 from numpy_groupies.validation import (
     GROUPBY_COLUMNS_NESTED,
-    GROUPBY_KEY_NAME_AMBIGUOUS,
+    GROUPBY_NAME_AMBIGUOUS,
     GROUPBY_SERIES_KEY_NOT_UNIQUE,
 )
 
@@ -132,21 +131,42 @@ class PandasFrame(Frame[Any]):
             raise NotImplementedError(GROUPBY_COLUMNS_NESTED)
         self._data = data
 
-    def list_columns(self) -> list[Hashable]:
-        return [SERIES_COLUMN] if self._is_series else list(self._data.columns)
-
-    def count_rows(self) -> int:
-        return len(self._data)
-
-    def has_column(self, name: Any) -> bool:
+    def _get_column(self, position: int) -> pd.Series:
         if self._is_series:
-            return isinstance(name, str) and name == SERIES_COLUMN
+            return self._data
+        columns = self._data.columns
+        # (by its name, twice as fast, where it is the only one of it)
+        return self._data[columns[position]] if columns.is_unique else self._data.iloc[:, position]
+
+    def list_columns(self) -> list[int]:
+        return [0] if self._is_series else list(range(len(self._data.columns)))
+
+    def find_columns(self, name: Any) -> list[int]:
+        # the column of a ``Series`` is asked for by no name
+        if self._is_series:
+            return []
         columns = self._data.columns
         if isinstance(name, str):
             # pandas finds a date by its string, which is not the name of the column
-            return name in columns and not isinstance(columns, (pd.DatetimeIndex, pd.TimedeltaIndex, pd.PeriodIndex))
-        # (None and a nan are the label of a column without a name)
-        return is_hashable(name) and name in columns and not is_missing_object(name)
+            is_name = not isinstance(columns, (pd.DatetimeIndex, pd.TimedeltaIndex, pd.PeriodIndex))
+        else:
+            # (None and a nan are the label of a column without a name)
+            is_name = is_hashable(name) and not is_missing_object(name)
+        if not is_name or name not in columns:
+            return []
+        found = columns.get_loc(name)
+        return [found] if isinstance(found, int) else np.arange(len(columns))[found].tolist()
+
+    def name_column(self, column: int) -> Hashable:
+        name: Hashable = self._data.name if self._is_series else self._data.columns[column]
+        return name
+
+    def name_columns(self, columns: list[int]) -> Sequence[Hashable]:
+        # in the type and with the name of the column index; a ``Series`` has none, and no result of several columns
+        return [] if self._is_series else self._data.columns.take(np.asarray(columns, dtype=np.intp))
+
+    def count_rows(self) -> int:
+        return len(self._data)
 
     def get_key(self, by: Any) -> KeyColumn:
         # a key as pandas reads it: a Series by its index, an Index and the other keys themselves by position (an
@@ -171,21 +191,20 @@ class PandasFrame(Frame[Any]):
         index = self._data.index
         # (None is the name of an unnamed level, and no key)
         n_levels = 0 if name is None else index.names.count(name)
-        column = self._data[name] if not self._is_series and self.has_column(name) else None
-        # (several columns of one name are a frame)
-        if n_levels + (column is not None) > 1 or (column is not None and column.ndim != 1):
-            raise ValueError(GROUPBY_KEY_NAME_AMBIGUOUS.format(name=name))
+        columns = self.find_columns(name)
+        if n_levels + len(columns) > 1:
+            raise ValueError(GROUPBY_NAME_AMBIGUOUS.format(name=name))
         if n_levels:
             # (an index of one level reads an int as a position, though it is its name)
             return index.get_level_values(name) if isinstance(index, pd.MultiIndex) else index
-        return column
+        return self._data[name] if columns else None
 
-    def is_numeric(self, name: Hashable) -> bool:
-        dtype = (self._data if self._is_series else self._data[name]).dtype
+    def is_numeric(self, column: int) -> bool:
+        dtype = self._get_column(column).dtype
         return bool(pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype))
 
-    def get_values(self, name: Hashable) -> npt.NDArray[Any]:
-        column = self._data if self._is_series else self._data[name]
+    def get_values(self, position: int) -> npt.NDArray[Any]:
+        column = self._get_column(position)
         dtype = column.dtype
         if isinstance(dtype, np.dtype):
             return np.asarray(column.to_numpy())
@@ -196,33 +215,33 @@ class PandasFrame(Frame[Any]):
             return np.asarray(column.to_numpy(dtype=dtype.numpy_dtype))
         return np.asarray(column.to_numpy())
 
-    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-        column = self._data if self._is_series else self._data[name]
+    def find_missing_objects(self, position: int, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        column = self._get_column(position)
         # the nan of ``str``, the NA of ``string`` and None alike
         return np.asarray(column.isna().to_numpy(), dtype=bool)
 
-    def compose_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable]) -> list[Hashable]:
+    def compose_result_names(
+        self, key_names: Sequence[Hashable], column_names: Sequence[Hashable]
+    ) -> Sequence[Hashable]:
         # the keys are the index, whose names are apart from the ones of the columns
-        return list(column_names)
+        return column_names
 
     def build_result(
-        self, grouping: Grouping, names: list[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
+        self, grouping: Grouping, names: Sequence[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> Any:
         if len(grouping.keys) == 1:
             index = pd.Index(grouping.keys[0], name=grouping.names[0])
         else:
             index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
         composed = [_compose_strings(values) if isinstance(values, np.ma.MaskedArray) else values for values in columns]
-        if as_column or self._is_series:
-            name, values = names[0], composed[0]
-            if self._is_series:
-                name = self._data.name
-            elif isinstance(name, SizeColumn):
-                # the row count of pandas has the name of the one column that
-                # was selected, and none without one
-                name = name.column
-            return pd.Series(values, index=index, name=name)
-        return pd.DataFrame(dict(zip(names, composed)), index=index)
+        if as_column:
+            name = names[0]
+            # the row count of pandas has the name of the one column that was selected, and none without one
+            return pd.Series(composed[0], index=index, name=name.column if isinstance(name, SizeColumn) else name)
+        # by position: several columns may have one name
+        result = pd.DataFrame(dict(enumerate(composed)), index=index)
+        result.columns = names
+        return result
 
 
 def groupby(
@@ -242,15 +261,16 @@ def groupby(
     ``functions`` are the ones of the implementation it computes with.  See :func:`numpy_groupies.groupby`.
     """
     is_series = isinstance(data, pd.Series)
+    frame = PandasFrame(data)
     return GroupBy(
-        PandasFrame(data),
+        frame,
         by,
         functions,
         sort=sort,
         dropna=dropna,
         skipna=skipna,
         label=label,
-        selection=[SERIES_COLUMN] if is_series else None,
+        selection=frame.list_columns() if is_series else None,
         as_column=is_series,
     )
 

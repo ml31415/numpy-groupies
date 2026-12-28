@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from collections import defaultdict
 
 import numpy as np
 import pytest
@@ -11,12 +12,18 @@ import pytest
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys, read_package_functions
 from numpy_groupies.validation import (
+    AGG_FUNCTION_NOT_NAMED,
+    AGG_RESULT_NOT_READ,
     COMBINED_LABELS_TOO_MANY,
     FUNCTION_TAKES_NO_ARGUMENT,
     FUNCTIONS_TAKE_NO_ARGUMENT,
+    GROUPBY_COLUMN_NOT_FOUND,
     GROUPBY_FUNCTION_UNKNOWN,
     GROUPBY_KEY_NOT_TAKEN,
+    GROUPBY_NOT_ITERATED,
+    GROUPBY_OPTION_NOT_BOOL,
     GROUPBY_RESULT_NAME_TAKEN,
+    GROUPBY_SELECTED_TWICE,
     GROUPBY_TYPE_UNKNOWN,
     LABEL_KEYS_LENGTHS,
     LABEL_KEYS_NOT_LABELS,
@@ -107,6 +114,8 @@ def test_groupby_agg_forms():
     named = grouped.agg(total=("i", "sum"), top=("i", "max"))
     assert named["total"].tolist() == [7, 4, 4]
     assert named["top"].tolist() == [5, 3, 4]
+    named = grouped["i"].agg(total="sum", rows="size")
+    assert (named["total"].tolist(), named["rows"].tolist()) == ([7, 4, 4], [2, 2, 1])
     assert grouped["i"].quantile(0.5)["i"].tolist() == [3.5, 2.0, 4.0]
 
 
@@ -397,13 +406,39 @@ _NAMES_TAKEN = [
         ("key by column", TWO_ROWS, "k", lambda grouped: grouped.agg({"k": "count"}), "k"),
         ("key selected", TWO_ROWS, "k", lambda grouped: grouped["k"].sum(), "k"),
         ("no sum of sets", {**TWO_ROWS, "x": {5}}, "k", lambda grouped: grouped.agg(k=("x", "sum")), "k"),
+        ("selected twice", TWO_ROWS, "k", lambda grouped: grouped[["x", "x"]].sum(), "x"),
     ]
 ]
-
 # the arguments of ``agg`` and the selection are checked before anything is computed
 _ARGUMENTS_REFUSED = [
     pytest.param(TWO_ROWS, "k", options, aggregate, error, message, id=name)
     for name, options, aggregate, error, message in [
+        ("unknown column", {}, lambda grouped: grouped.agg({"y": "sum"}), KeyError, GROUPBY_COLUMN_NOT_FOUND.format(name="y")),
+        (
+            "unselected",
+            {},
+            lambda grouped: grouped[["x"]].agg(n=("k", "sum")),
+            KeyError,
+            GROUPBY_COLUMN_NOT_FOUND.format(name="k"),
+        ),
+        ("second selection", {}, lambda grouped: grouped["x"]["x"], KeyError, GROUPBY_SELECTED_TWICE),
+        ("list of functions", {}, lambda grouped: grouped.agg({"x": ["sum", "max"]}), TypeError, AGG_FUNCTION_NOT_NAMED),
+        ("callable", {}, lambda grouped: grouped["x"].agg(total=sum), TypeError, AGG_FUNCTION_NOT_NAMED),
+        (
+            "function without its column",
+            {},
+            lambda grouped: grouped.agg(total="sum"),
+            TypeError,
+            AGG_RESULT_NOT_READ.format(name="total", asked="sum"),
+        ),
+        (
+            "result named skipna",
+            {},
+            lambda grouped: grouped.agg(skipna=("x", "sum")),
+            TypeError,
+            GROUPBY_OPTION_NOT_BOOL.format(option="skipna", value=("x", "sum")),
+        ),
+        ("label", {"label": 0}, _ACCESSORS["size"], TypeError, GROUPBY_OPTION_NOT_BOOL.format(option="label", value=0)),
         (
             "two quantiles",
             {},
@@ -411,13 +446,21 @@ _ARGUMENTS_REFUSED = [
             TypeError,
             QUANTILE_NOT_A_NUMBER.format(func="quantile", q=[0.25, 0.75]),
         ),
+        ("iteration", {}, list, TypeError, GROUPBY_NOT_ITERATED),
+        ("search", {}, lambda grouped: "x" in grouped, TypeError, GROUPBY_NOT_ITERATED),
     ]
 ]
 
 
 @pytest.mark.parametrize(
     ("data", "by", "options", "aggregate", "error", "message"),
-    [*_KEYS_REFUSED_BY_EVERY_ACCESSOR, *_OTHER_LENGTHS, *_KEYS_NOT_TAKEN, *_NAMES_TAKEN, *_ARGUMENTS_REFUSED],
+    [
+        *_KEYS_REFUSED_BY_EVERY_ACCESSOR,
+        *_OTHER_LENGTHS,
+        *_KEYS_NOT_TAKEN,
+        *_NAMES_TAKEN,
+        *_ARGUMENTS_REFUSED,
+    ],
 )
 def test_groupby_refuses(data, by, options, aggregate, error, message):
     with pytest.raises(error, match=re.escape(message)):
@@ -433,11 +476,14 @@ def test_groupby_refuses_na_of_pandas_in_mapping():
 
 
 def test_groupby_shares_nothing_with_the_caller():
-    """A result written into is not the next one."""
-    data = {"k": np.array([2.5, 1.5]), "x": np.array([1, 2])}
+    """A result written into is not the next one, and a dict that makes its missing items gets none."""
+    data = defaultdict(list, {"k": np.array([2.5, 1.5]), "x": np.array([1, 2])})
     grouped = npg.groupby(data, "k")
     grouped.sum()["k"][0] = 99
     assert grouped.size()["k"].tolist() == [1.5, 2.5]
+    with pytest.raises(KeyError):
+        grouped.agg({"y": "sum"})
+    assert list(data) == ["k", "x"]
 
 
 @pytest.mark.parametrize("sort", [True, False])

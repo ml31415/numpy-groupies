@@ -372,20 +372,28 @@ LABEL_KEYS_NOT_LABELS = (
     "label_keys: label=False takes keys that are group labels - integers from 0 on, none of them missing; keys of another "
     "dtype (strings, categories, booleans, objects) are labeled without it."
 )
-GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r}"
+GROUPBY_COLUMN_NOT_FOUND = "Column not found: {name!r} is no column of the data, or not one of the selected ones."
+GROUPBY_SELECTED_TWICE = (
+    "groupby: the columns are selected already (a Series is its only column); select all of them at once, as a list."
+)
+GROUPBY_NOT_ITERATED = (
+    "groupby: the groups are not iterated over, nor searched for a name; g.grouping has the labels of the rows and the "
+    "keys of the groups."
+)
 GROUPBY_KEY_NOT_TAKEN = (
     "groupby: {key} is no key; a key is a name the data has, or the keys themselves, one value per row (an array or a "
     "Series), and a list is several keys."
 )
-GROUPBY_KEY_NAME_AMBIGUOUS = (
-    "groupby: {name!r} is the name of more than one column or level of the index; pass the keys themselves."
+GROUPBY_NAME_AMBIGUOUS = (
+    "groupby: {name!r} is the name of more than one column or level of the index; rename one of them, or pass the keys "
+    "themselves."
 )
 GROUPBY_SERIES_KEY_NOT_UNIQUE = (
     "groupby: a Series key is read by its index, which has duplicate labels and is not the one of the data; pass its "
     "to_numpy() to read it by position."
 )
 GROUPBY_RESULT_NAME_TAKEN = (
-    "groupby: the result has two columns named {name!r}, one of them a key; give the key or the result another name "
+    "groupby: the result has two columns named {name!r}, of the keys and the results; give one of them another name "
     "(rename a Series that is the key, or pass its to_numpy())."
 )
 GROUPBY_COLUMNS_NESTED = (
@@ -396,12 +404,20 @@ GROUPBY_TYPE_UNKNOWN = (
     "groupby: no grouping of the type {type_name}; a mapping of arrays, a DataFrame or a Series of pandas or polars is "
     "(collect a LazyFrame first)."
 )
+GROUPBY_OPTION_NOT_BOOL = "groupby: {option} is True or False, not {value!r}."
 GROUPBY_POLARS_UNIT_NOT_HELD = (
     "groupby: polars has no column of {dtype} for the keys of the result, only dates of days and dates and durations of "
     "ms, us and ns; convert the key, as with keys.astype('{kind}8[ms]')."
 )
 AGG_NOTHING_ASKED = "agg: a function or named aggregations are needed."
-AGG_FUNCTION_NOT_NAMED = "agg: the function is given by its name, or a dict of the names by column."
+AGG_FUNCTION_NOT_NAMED = (
+    "agg: a function is given by its name ('sum'), for every column or by column in a dict; no callable, and no list of "
+    "functions."
+)
+AGG_RESULT_NOT_READ = (
+    "agg: a result is asked for as name=(column, function), or as name=function of one selected column, not as "
+    "{name}={asked!r}."
+)
 
 # strings are counted, ordered and handed out, never computed with
 STRING_KINDS = "U"

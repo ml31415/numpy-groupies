@@ -14,7 +14,7 @@ numpy arrays, which know the one missing value.  ``skipna`` decides about both.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Iterable, Sequence
+from collections.abc import Hashable, Sequence
 from typing import Any
 
 import numpy as np
@@ -22,7 +22,6 @@ import numpy.typing as npt
 import polars as pl
 
 from numpy_groupies.grouping import (
-    SERIES_COLUMN,
     Frame,
     GroupBy,
     Grouping,
@@ -89,37 +88,31 @@ class PolarsFrame(Frame["pl.DataFrame"]):
     """The frame of a ``DataFrame``, or of a ``Series`` as its only column."""
 
     def __init__(self, data: pl.DataFrame | pl.Series) -> None:
-        self._is_series = isinstance(data, pl.Series)
         self._data = data
 
-    def _get_column(self, name: Hashable) -> pl.Series:
-        if isinstance(self._data, pl.Series):
-            return self._data
-        return self._data[str(name)]
+    def _get_column(self, name: str) -> pl.Series:
+        return self._data if isinstance(self._data, pl.Series) else self._data[name]
 
-    def list_columns(self) -> list[Hashable]:
+    def list_columns(self) -> list[str]:
         if isinstance(self._data, pl.Series):
-            return [SERIES_COLUMN]
+            return [self._data.name or _UNNAMED_VALUES]
         return list(self._data.columns)
 
-    def _get_result_name(self, name: Hashable) -> str:
-        """The name a column has in the answer: the values of a ``Series`` have the one of the ``Series``."""
-        if name == SERIES_COLUMN and isinstance(self._data, pl.Series):
-            return self._data.name or _UNNAMED_VALUES
-        return str(name)
+    def find_columns(self, name: Any) -> list[str]:
+        # the column of a ``Series`` is asked for by no name
+        if isinstance(self._data, pl.Series) or not isinstance(name, str):
+            return []
+        return [name] if name in self._data.columns else []
 
     def count_rows(self) -> int:
         return len(self._data)
 
-    def has_column(self, name: Any) -> bool:
-        return isinstance(name, str) and name in self.list_columns()
-
-    def is_numeric(self, name: Hashable) -> bool:
-        dtype = self._get_column(name).dtype
+    def is_numeric(self, column: str) -> bool:
+        dtype = self._get_column(column).dtype
         return bool(dtype.is_numeric() or dtype == pl.Boolean)
 
     def get_key(self, by: Any) -> KeyColumn:
-        if not self._is_series and self.has_column(by):
+        if self.find_columns(by):
             return _compose_key(by, self._get_column(by))
         if isinstance(by, pl.Series):
             return _compose_key(by.name or None, by)
@@ -128,21 +121,18 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             raise NotImplementedError(GROUPBY_POLARS_UNIT_NOT_HELD.format(dtype=keys.dtype, kind=keys.dtype.kind))
         return KeyColumn(None, keys, restore=_restore_objects if keys.dtype.kind in "TO" else None)
 
-    def get_values(self, name: Hashable) -> npt.NDArray[Any]:
-        column = self._get_column(name)
-        if self.is_numeric(name) and column.null_count():
+    def get_values(self, column: str) -> npt.NDArray[Any]:
+        values = self._get_column(column)
+        if self.is_numeric(column) and values.null_count():
             # the nulls are nans, as ``aggregate`` knows the missing values
-            return np.asarray(column.cast(pl.Float64).to_numpy())
-        return np.asarray(column.to_numpy())
+            return np.asarray(values.cast(pl.Float64).to_numpy())
+        return np.asarray(values.to_numpy())
 
-    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
-        return np.asarray(self._get_column(name).is_null().to_numpy(), dtype=bool)
-
-    def compose_result_names(self, key_names: Sequence[Hashable], column_names: Iterable[Hashable]) -> list[Hashable]:
-        return super().compose_result_names(key_names, map(self._get_result_name, column_names))
+    def find_missing_objects(self, column: str, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        return np.asarray(self._get_column(column).is_null().to_numpy(), dtype=bool)
 
     def build_result(
-        self, grouping: Grouping, names: list[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
+        self, grouping: Grouping, names: Sequence[Hashable], columns: list[npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
         # polars reads a masked answer (strings with missing ones) with a null where it is masked
         values = [*grouping.keys, *columns]
@@ -166,15 +156,16 @@ def groupby(
     :func:`numpy_groupies.groupby`.
     """
     is_series = isinstance(data, pl.Series)
+    frame = PolarsFrame(data)
     return GroupBy(
-        PolarsFrame(data),
+        frame,
         by,
         functions,
         sort=sort,
         dropna=dropna,
         skipna=skipna,
         label=label,
-        selection=[SERIES_COLUMN] if is_series else None,
+        selection=frame.list_columns() if is_series else None,
         as_column=is_series,
     )
 
