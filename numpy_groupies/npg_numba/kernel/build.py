@@ -9,8 +9,7 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import resolve_sum_dtype
-from numpy_groupies.functions import ADDING_FUNCTIONS, ExtraSlot, default_fill_values, func_extras
+from numpy_groupies.functions import ExtraSlot, default_fill_values, func_extras
 from numpy_groupies.npg_numba.hints import align_function_and_loops, unlikely
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.call import StateLayout, build_driver_call
@@ -22,7 +21,6 @@ from numpy_groupies.npg_numba.kernel.checks import (
     resolve_max_groups,
     write_narrowed,
 )
-from numpy_groupies.npg_numba.kernel.rules import create_result_array
 from numpy_groupies.npg_numba.kernel.stub import make_stub
 from numpy_groupies.npg_numba.kernel.temporal import TickKernel, tick_call, tick_handle, tick_python_call
 from numpy_groupies.npg_numba.mt import (
@@ -244,11 +242,10 @@ def build_kernel(
     ``combine`` folds two chunk states and enables the parallel path.
     ``state_bytes`` declares the bytes of the state per group as a function of
     the dtypes of the call; without it the state is guessed as one float64.
-    The ``out`` of the state of a function that adds up (``ADDING_FUNCTIONS``)
-    is float64 where the result is float32 (complex128 for complex64), rounded
-    once by the finishing pass (``dtypes.resolve_sum_dtype``); an ``update``
-    that computes with a value before it adds it widens the value first
-    (``arithmetic.widen``).
+    A function that adds up floats (``functions.ADDING_FUNCTIONS``) does so in
+    columns of its state of at least float64 (``kernel.sums``, or the aux
+    dtype), and an ``update`` that computes with a value before it adds it
+    widens the value first (``arithmetic.widen``).
     ``string_driver`` is the sequential driver of both variants for strings,
     which have no nan: the python call and the typing function of the kernel
     pick it by the type of the values, and the driver of the numbers stays
@@ -257,13 +254,7 @@ def build_kernel(
     one included.
     """
     init_c = njit_stable(init)
-    adds_up = name in ADDING_FUNCTIONS
-    declared_state_bytes = state_bytes if state_bytes is not None else _proxy_state_bytes
-
-    def state_bytes_per_group_of(layout: StateLayout) -> int:
-        if adds_up:
-            layout = layout._replace(out_dtype=resolve_sum_dtype(layout.out_dtype))
-        return declared_state_bytes(layout)
+    state_bytes_per_group_of = state_bytes if state_bytes is not None else _proxy_state_bytes
 
     update_c = njit_stable(update)
     update_nan_c = njit_stable(update_nan) if update_nan is not None else None
@@ -297,9 +288,6 @@ def build_kernel(
         if fault & _FAULT_BEYOND:
             raise_result_out_of_range(st.out, st.running[group_idx[fault >> _FAULT_ROW_SHIFT]])
 
-    def _keep(out_dtype: Any) -> Any:
-        return out_dtype
-
     def _gate_none(st: Any, n_values: int) -> None:
         pass
 
@@ -311,7 +299,6 @@ def build_kernel(
     # the blocks that differ per operation carry its name: two functions of
     # one module, qualname and signature share numba's symbol, and a cached
     # driver would bind its callees into the other's environment
-    resolve_state_dtype = resolve_sum_dtype if adds_up else njit_stable(_keep)
     seed_c = njit_stable(seed) if seed is not None else njit_stable(_seed_none)
     # (the running kernels - ``nton`` - keep the running value of a group in
     # ``running`` and the answer of a row in ``out``)
@@ -324,36 +311,34 @@ def build_kernel(
     if untouched is not None:
         untouched_c = njit_stable(untouched)
 
-        def fill_untouched(st: Any, out: AResult, n_groups: int, fill_value: float) -> None:
+        def fill_untouched(st: Any, n_groups: int, fill_value: float) -> None:
             # a custom fill value also belongs to the untouched groups, whose
             # output was seeded with the forced default of the operation
             if forced_fill is not None and fill_differs(fill_value, forced_fill):
                 un = untouched_c(st)
                 for g in range(n_groups):
                     if un[g]:
-                        out[g] = fill_value
+                        st.out[g] = fill_value
 
     else:
 
-        def fill_untouched(st: Any, out: AResult, n_groups: int, fill_value: float) -> None:
+        def fill_untouched(st: Any, n_groups: int, fill_value: float) -> None:
             pass
 
     fill_untouched = njit_stable(fill_untouched, name=f"{name}_fill_untouched")
 
     @njit_stable(name=f"{name}_finish_pass")
-    def finish_pass(
-        st: Any, n_groups: int, n_values: int, fill_value: float, extra: ExtraSlot, out_dtype: np.dtype
-    ) -> AResult:
+    def finish_pass(st: Any, n_groups: int, n_values: int, fill_value: float, extra: ExtraSlot) -> AResult:
         """The result array after the gate, the per-group finishing pass and the
         fill of the untouched groups; shared by the sequential and the parallel
         driver."""
         gate_c(st, n_values)
-        # the array is bound to a local: a write through the field of a
+        # the state array is bound to a local: a write through the field of a
         # state that came out of a list lands in a copy of it and is lost
-        out = create_result_array(st.out, out_dtype)
+        out: AResult = st.out
         for g in range(n_groups):
             out[g] = finish_c(st, g, fill_value, extra)
-        fill_untouched(st, out, n_groups, fill_value)
+        fill_untouched(st, n_groups, fill_value)
         return out
 
     def build(nan_variant: bool) -> KernelHandle:
@@ -438,13 +423,12 @@ def build_kernel(
             extra: ExtraSlot = 0,
         ) -> AResult | list[AResult]:
             n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
-            state_dtype = resolve_state_dtype(out_dtype)
-            st = init_c(n_groups, len(group_idx), state_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+            st = init_c(n_groups, len(group_idx), out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
             seed_c(st, a[first_in_group(group_idx) :])
             fault = kernel(group_idx, a, st, fill_value, extra, n_groups, skip_negative_idx)
             _raise_fault(fault, n_groups, skip_negative_idx)
             raise_beyond_c(st, group_idx, fault)
-            return finish_pass(st, n_groups, len(group_idx), fill_value, extra, out_dtype)
+            return finish_pass(st, n_groups, len(group_idx), fill_value, extra)
 
         mt_driver = None
         if combine is not None:
@@ -490,9 +474,8 @@ def build_kernel(
                 n_chunks = threads
                 chunk = (n_values + n_chunks - 1) // n_chunks
                 faults = np.zeros(n_chunks, np.int64)
-                state_dtype = resolve_state_dtype(out_dtype)
                 states = [
-                    init_c(n_groups, n_values, state_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
+                    init_c(n_groups, n_values, out_dtype, aux_dtype, a.dtype, fill_value, forced_fill)
                     for _ in range(n_chunks)
                 ]
                 # a chunk with no row in a group is seeded with the first row
@@ -518,7 +501,7 @@ def build_kernel(
                 for c in range(1, n_chunks):
                     fault |= faults[c]
                 _raise_fault(fault, n_groups, skip_negative_idx)
-                return finish_pass(acc, n_groups, n_values, fill_value, extra, out_dtype)
+                return finish_pass(acc, n_groups, n_values, fill_value, extra)
 
         integer_call = None
         if integer_drivers is not None:

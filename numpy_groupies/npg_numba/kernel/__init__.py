@@ -6,9 +6,9 @@ sequential and (with ``combine``) a parallel driver, under the contract at the
 top of ``kernel.build``:
 
 ``init(n_groups, n_input, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill) -> state``
-    allocates the scratch arrays and the ``out`` array, in the dtype of the
-    result or the wider one of its sums; the aux dtype is the
-    accumulation dtype of the dispersion and moment kernels and of ``running``
+    allocates the scratch arrays and the ``out`` array; the aux dtype is the
+    accumulation dtype of the dispersion and moment kernels and of ``running``;
+    a kernel that adds up keeps its sums in a column beside ``out`` (``kernel.sums``)
 ``seed(state, a)``
     optional initialization from the data (the extrema of the exactness gates)
 ``update(state, ri, i, val, fill_value, extra)``
@@ -16,9 +16,9 @@ top of ``kernel.build``:
     argreductions), ``extra`` the argument of the operation (``ddof``, ``dx``)
     or 0
 ``gate(state, n_values)``
-    optional pass over the whole state after the accumulation
+    optional pass over the whole state after the accumulation (the sums and means written into ``out``)
 ``finish(state, g, fill_value, extra) -> value``
-    optional per-group second pass (mean, std, var, skew, kurt)
+    optional per-group second pass (std, var, skew, kurt)
 ``untouched(state) -> bool array``
     the groups that received no value, for a fill other than the forced default
 ``combine(acc, other, fill_value, extra)``

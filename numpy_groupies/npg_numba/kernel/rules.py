@@ -2,15 +2,10 @@
 for the type of the values, resolved at compile time.
 """
 
-from collections.abc import Callable
-from typing import Any, cast
+from typing import cast
 
 import numba as nb
 import numpy as np
-
-from numpy_groupies.dtypes import resolve_sum_dtype
-from numpy_groupies.npg_numba.jit import register_overload
-from numpy_groupies.typing import AResult
 
 # ---------------------------------------------------------------------------
 # compile-time dtype rules - run inside the overload builders on numba types,
@@ -106,50 +101,3 @@ def rule_int64(a_type: nb.types.Type) -> tuple[np.dtype, np.dtype]:
     """Positions, counts and the ticks of temporal values: int64."""
     out = np.dtype(np.int64)
     return out, out
-
-
-# ---------------------------------------------------------------------------
-# the width the kernels that add values up add them up in
-
-
-@register_overload(resolve_sum_dtype)
-def _resolve_sum_dtype_overload(dtype: Any) -> Callable[..., np.dtype]:
-    """``dtypes.resolve_sum_dtype`` in compiled code, of a dtype argument, resolved when it is compiled."""
-    own = nb.np.numpy_support.as_dtype(dtype.dtype)
-    wide = resolve_sum_dtype(own)
-    if wide == own:
-
-        def _keep(dtype: Any) -> np.dtype:
-            kept: np.dtype = dtype
-            return kept
-
-        return _keep
-
-    def _widen(dtype: Any) -> np.dtype:
-        return wide
-
-    return _widen
-
-
-def create_result_array(state_out: AResult, out_dtype: np.dtype) -> AResult:
-    """The array the results of the groups are written into: ``state_out`` itself where it has the dtype of the result,
-    a new one where it holds sums in a wider dtype (``dtypes.resolve_sum_dtype``), which are freed with the call.  An
-    overload, below, because the two are arrays of different types: compiled code chooses between them when it is
-    compiled, by the dtypes, not by an ``if`` when it runs."""
-    raise NotImplementedError("the overload of create_result_array provides the implementation")
-
-
-@register_overload(create_result_array)
-def _create_result_array_overload(state_out: Any, out_dtype: Any) -> Callable[..., AResult]:
-    if state_out.dtype == out_dtype.dtype:
-
-        def _reuse(state_out: Any, out_dtype: Any) -> AResult:
-            out: AResult = state_out
-            return out
-
-        return _reuse
-
-    def _allocate(state_out: Any, out_dtype: Any) -> AResult:
-        return np.empty(state_out.shape[0], out_dtype)
-
-    return _allocate
