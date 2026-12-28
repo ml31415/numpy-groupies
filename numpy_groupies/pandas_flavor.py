@@ -188,9 +188,9 @@ class PandasFrame(Frame[Any]):
             is_name = is_hashable(name) and not is_missing_object(name)
         if not is_name or name not in columns:
             return []
-        # (a position, a slice or a mask of them)
-        positions: list[int] = np.atleast_1d(np.arange(len(columns))[columns.get_loc(name)]).tolist()
-        return positions
+        # a position (of numpy in an ``IntervalIndex``), or a slice or a mask of several ones
+        found = columns.get_loc(name)
+        return [int(found)] if isinstance(found, (int, np.integer)) else np.arange(len(columns))[found].tolist()
 
     def name_column(self, column: int) -> Hashable:
         name: Hashable = self._data.name if self._is_series else self._data.columns[column]

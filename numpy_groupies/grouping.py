@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Hashable, Mapping, Sequence, Sized
 from collections.abc import Set as AbstractSet
-from functools import partial
+from functools import lru_cache, partial
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Generic, NamedTuple, NoReturn, Self, TypeVar
@@ -540,7 +540,11 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
         return list(self._data)
 
     def find_columns(self, name: Any) -> list[Any]:
-        return [name] if is_hashable(name) and name in self._data else []
+        try:
+            return [name] if name in self._data else []
+        except (TypeError, ValueError):
+            # what has no hash is no name (a tuple that holds a list)
+            return []
 
     def count_rows(self) -> int | None:
         # the length every column has, as the columns of a frame have one; one without rows does not count: a scalar
@@ -554,10 +558,11 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
                 n_rows = length
             elif length is not None and length != n_rows:
                 raise ValueError(LABEL_KEYS_LENGTHS.format(length=length, n_rows=n_rows))
-        # the index of a pandas ``Series`` compares itself with another one; ``index`` of a list is a method
-        indexes = [column.index for column in columns if hasattr(getattr(column, "index", None), "equals")]
-        if not all(indexes[0].equals(index) for index in indexes[1:]):
-            raise ValueError(GROUPBY_SERIES_INDEXES_DIFFER)
+        # (a pandas ``Series`` has an index to reset; ``index`` of a list is a method)
+        indexes = [column.index for column in columns if hasattr(column, "reset_index")]
+        for index in indexes[1:]:
+            if not indexes[0].equals(index):
+                raise ValueError(GROUPBY_SERIES_INDEXES_DIFFER)
         return n_rows
 
     def get_key(self, by: Any) -> KeyColumn:
@@ -567,7 +572,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
     def is_numeric(self, column: Any) -> bool:
         items = self._data[column]
-        flavor = _import_flavor(items, _COLUMN_CLASSES)
+        flavor = _import_flavor(items.__class__, _COLUMN_CLASSES)
         if flavor is not None:
             return bool(flavor.is_numeric_dtype(items.dtype))
         try:
@@ -578,7 +583,7 @@ class MappingFrame(Frame["dict[Hashable, Any]"]):
 
     def get_values(self, column: Any, func: str) -> ValueColumn:
         items = self._data[column]
-        flavor = _import_flavor(items, _COLUMN_CLASSES)
+        flavor = _import_flavor(items.__class__, _COLUMN_CLASSES)
         if flavor is not None:
             # as in a frame of its library
             read: ValueColumn = flavor.read_values(items, func)
@@ -713,15 +718,16 @@ def _check_functions(funcs: Sequence[Any], kwargs: Mapping[str, Any]) -> None:
             raise TypeError(AGG_FUNCTION_NOT_NAMED)
         if func != "size" and func not in _REDUCTIONS:
             raise ValueError(GROUPBY_FUNCTION_UNKNOWN.format(func=func, known=sorted([*_REDUCTIONS, "size"])))
-    for argument in kwargs:
-        if not any(argument in func_argument_names(func) for func in funcs):
+    for argument, value in kwargs.items():
+        taking = [func for func in funcs if argument in func_argument_names(func)]
+        if not taking:
             named = list(dict.fromkeys(funcs))
             if len(named) == 1:
                 raise TypeError(FUNCTION_TAKES_NO_ARGUMENT.format(func=named[0], argument=argument))
             listed = ", ".join(named[:-1]) + " and " + named[-1]
             raise TypeError(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs=listed, argument=argument))
-    for func in funcs:
-        check_function_arguments(func, _select_arguments(func, kwargs))
+        for func in taking:
+            check_function_arguments(func, {argument: value})
 
 
 def _resolve_option(option: str, value: Any) -> bool:
@@ -952,12 +958,13 @@ class GroupBy(Generic[TResult]):
 _COLUMN_CLASSES = ("Series", "Index", "ExtensionArray")
 
 
-def _import_flavor(data: Any, class_names: tuple[str, ...]) -> ModuleType | None:
-    """The module of the package for the library of ``data``, where it is of one of the classes or of a class of the
-    caller's own over them (a ``GeoDataFrame``); None for everything else."""
-    for base in type(data).__mro__:
-        library = base.__module__.partition(".")[0]
-        if library in ("pandas", "polars") and base.__name__ in class_names:
+@lru_cache
+def _import_flavor(data_type: type, class_names: tuple[str, ...]) -> ModuleType | None:
+    """The module of the package for the library of a type that is one of the classes, or one of the caller's own over
+    them (a ``GeoDataFrame``); None for everything else."""
+    for base in data_type.__mro__:
+        library = base.__module__.partition(".")[0] if base.__name__ in class_names else None
+        if library in ("pandas", "polars"):
             return import_module(f"numpy_groupies.{library}_flavor")
     return None
 
@@ -990,7 +997,7 @@ def bind_groupby(aggregate: Callable[..., Any], to_labels: Callable[..., Any]) -
         """
         if isinstance(data, Mapping):
             return GroupBy(MappingFrame(data), by, functions, sort=sort, dropna=dropna, skipna=skipna, label=label)
-        flavor = _import_flavor(data, ("DataFrame", "Series"))
+        flavor = _import_flavor(data.__class__, ("DataFrame", "Series"))
         if flavor is None:
             raise TypeError(GROUPBY_TYPE_UNKNOWN.format(type_name=type(data).__name__))
         grouped: GroupBy[Any] = flavor.groupby(
